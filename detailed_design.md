@@ -1,7 +1,7 @@
 ﻿# 内网聊天室系统详细设计说明书
 
 ## 文档信息
-- 版本：v1.2
+- 版本：v1.3
 - 日期：2026-11-04
 - 状态：初稿
 
@@ -43,7 +43,7 @@
          |         数据存储层                |
          |  +----------+   +----------+     |
          |  |  SQLite  |   |  本地文件  |     |
-         |  | (数据)    |   | (上传文件) |     |
+         |  | (数据)    |   │ (聊天记录) |     |
          |  +----------+   +----------+     |
          +---------------------------------+
 `
@@ -72,11 +72,14 @@
 - 申请加入
 - 审批加入
 - 成员管理
-- 发送消息
+- 发送消息（消息存数据库）
 
 ### 2.3 私聊模块
-- 发送私聊消息
+- 发起私聊（基于文本文件存储）
 - 接收私聊消息
+- 关闭时提示保存
+- 导出聊天记录
+- 恢复聊天内容
 
 ### 2.4 文件模块
 - 文件上传
@@ -97,10 +100,10 @@
 | chat_rooms | 聊天室表 |
 | chat_room_members | 聊天室成员表 |
 | chat_room_applications | 聊天室申请表 |
-| room_messages | 聊天室消息表 |
-| private_messages | 私聊消息表 |
-| room_files | 聊天室文件表 |
-| files | 私聊文件表 |
+| room_messages | 聊天室消息表（存数据库） |
+| private_sessions | 私聊会话表（记录谁在和谁聊） |
+
+> **说明**：聊天室消息存数据库（适合多人共享查看），私聊消息存文本文件（轻量级，本地化管理）。
 
 ### 3.2 详细表结构
 
@@ -164,151 +167,171 @@
 | file_id | INTEGER | FK | 文件ID(可选) |
 | created_at | DATETIME | NOT NULL | 发送时间 |
 
-#### 3.2.7 private_messages - 私聊消息表
+#### 3.2.7 private_sessions - 私聊会话表
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
-| id | INTEGER | PRIMARY KEY | 消息ID |
-| sender_id | INTEGER | NOT NULL, FK | 发送者ID |
-| receiver_id | INTEGER | NOT NULL, FK | 接收者ID |
-| content | TEXT | NOT NULL | 消息内容 |
-| message_type | TEXT | NOT NULL | 消息类型(text/file) |
-| file_id | INTEGER | FK | 文件ID(可选) |
-| created_at | DATETIME | NOT NULL | 发送时间 |
-
-#### 3.2.8 room_files - 聊天室文件表
-| 字段名 | 类型 | 约束 | 说明 |
-|--------|------|------|------|
-| id | INTEGER | PRIMARY KEY | 文件ID |
-| room_id | INTEGER | NOT NULL, FK | 聊天室ID |
-| uploader_id | INTEGER | NOT NULL, FK | 上传者ID |
-| file_name | TEXT | NOT NULL | 原始文件名 |
-| file_path | TEXT | NOT NULL | 存储路径 |
-| file_size | INTEGER | NOT NULL | 文件大小(字节) |
-| mime_type | TEXT | NOT NULL | MIME类型 |
-| created_at | DATETIME | NOT NULL | 上传时间 |
-
-#### 3.2.9 files - 私聊文件表
-| 字段名 | 类型 | 约束 | 说明 |
-|--------|------|------|------|
-| id | INTEGER | PRIMARY KEY | 文件ID |
-| sender_id | INTEGER | NOT NULL, FK | 发送者ID |
-| receiver_id | INTEGER | NOT NULL, FK | 接收者ID |
-| file_name | TEXT | NOT NULL | 原始文件名 |
-| file_path | TEXT | NOT NULL | 存储路径 |
-| file_size | INTEGER | NOT NULL | 文件大小(字节) |
-| mime_type | TEXT | NOT NULL | MIME类型 |
-| created_at | DATETIME | NOT NULL | 上传时间 |
+| id | INTEGER | PRIMARY KEY | 会话ID |
+| user_a_id | INTEGER | NOT NULL, FK | 用户A ID |
+| user_b_id | INTEGER | NOT NULL, FK | 用户B ID |
+| chat_file_path | TEXT | NOT NULL | 聊天记录文件路径 |
+| user_a_online | INTEGER | NOT NULL | 用户A是否在线(0/1) |
+| user_b_online | INTEGER | NOT NULL | 用户B是否在线(0/1) |
+| created_at | DATETIME | NOT NULL | 会话创建时间 |
+| updated_at | DATETIME | NOT NULL | 更新时间 |
 
 ---
 
-## 4. API接口设计
+## 4. 私聊聊天文件存储规则
 
-### 4.1 用户模块
+### 4.1 文件命名规则
+`
+/data/private_chats/{user_a_id}_{user_b_id}_{session_id}.txt
+`
+例如：/data/private_chats/1_2_abc123.txt
 
-#### 4.1.1 注册
+### 4.2 文件格式
+`
+[2026-11-04 10:00:00] 用户A: 你好
+[2026-11-04 10:00:05] 用户B: 在的，有什么事？
+[2026-11-04 10:01:00] 用户A: 看看这个文件
+[2026-11-04 10:01:10] 用户B: 好的，我下载看看
+`
+
+### 4.3 会话状态管理
+- 当任一方发起私聊时，创建会话记录（private_sessions表）
+- 双方都在线时，聊天内容实时写入文件
+- 一方关闭聊天窗口时，标记为离线（user_a_online=0 或 user_b_online=0）
+- 另一方未关闭，重新打开时从文件恢复聊天内容
+- 双方都离线时，提示保存或自动删除
+
+---
+
+## 5. API接口设计
+
+### 5.1 用户模块
+
+#### 5.1.1 注册
 - URL: POST /api/auth/register
 - 请求体: { email, password, username? }
 - 响应: { user_id, email }
 
-#### 4.1.2 登录
+#### 5.1.2 登录
 - URL: POST /api/auth/login
 - 请求体: { email, password }
 - 响应: { token, user_id, email, username }
 
-#### 4.1.3 发送验证码
+#### 5.1.3 发送验证码
 - URL: POST /api/auth/send_code
 - 请求体: { email }
 - 响应: { message }
 
-#### 4.1.4 验证码登录
+#### 5.1.4 验证码登录
 - URL: POST /api/auth/login_code
 - 请求体: { email, code }
 - 响应: { token, user_id, email, username }
 
-#### 4.1.5 刷新Token
+#### 5.1.5 刷新Token
 - URL: POST /api/auth/refresh
 - 请求头: Authorization: Bearer {token}
 - 响应: { token }
 
-#### 4.1.6 登出
+#### 5.1.6 登出
 - URL: POST /api/auth/logout
 - 请求头: Authorization: Bearer {token}
 - 响应: { message }
 
-### 4.2 聊天室模块
+### 5.2 聊天室模块
 
-#### 4.2.1 创建聊天室
+#### 5.2.1 创建聊天室
 - URL: POST /api/rooms
 - 请求头: Authorization: Bearer {token}
 - 请求体: { name }
 - 响应: { room_id, name, created_at }
 
-#### 4.2.2 解散聊天室
+#### 5.2.2 解散聊天室
 - URL: DELETE /api/rooms/{room_id}
 - 请求头: Authorization: Bearer {token}
 - 响应: { message }
 
-#### 4.2.3 申请加入
+#### 5.2.3 申请加入
 - URL: POST /api/rooms/{room_id}/apply
 - 请求头: Authorization: Bearer {token}
 - 响应: { application_id, status }
 
-#### 4.2.4 审批加入
+#### 5.2.4 审批加入
 - URL: POST /api/rooms/{room_id}/applications/{application_id}
 - 请求头: Authorization: Bearer {token}
 - 请求体: { action } (approve/reject)
 - 响应: { message }
 
-#### 4.2.5 获取成员列表
+#### 5.2.5 获取成员列表
 - URL: GET /api/rooms/{room_id}/members
 - 请求头: Authorization: Bearer {token}
 - 响应: { members: [...] }
 
-### 4.3 消息模块
+### 5.3 私聊模块
 
-#### 4.3.1 发送聊天室消息
+#### 5.3.1 发起私聊
+- URL: POST /api/private/start
+- 请求头: Authorization: Bearer {token}
+- 请求体: { target_user_id }
+- 响应: { session_id, chat_file_path, existing_messages? }
+
+#### 5.3.2 关闭私聊
+- URL: POST /api/private/{session_id}/close
+- 请求头: Authorization: Bearer {token}
+- 请求体: { save? } (是否保存聊天记录)
+- 响应: { message }
+
+#### 5.3.3 导出聊天记录
+- URL: GET /api/private/{session_id}/export
+- 请求头: Authorization: Bearer {token}
+- 响应: 文件下载（.txt格式）
+
+#### 5.3.4 获取历史消息
+- URL: GET /api/private/{session_id}/messages
+- 请求头: Authorization: Bearer {token}
+- 响应: { messages: [...] }
+
+### 5.4 消息模块
+
+#### 5.4.1 发送聊天室消息
 - URL: POST /api/rooms/{room_id}/messages
 - 请求头: Authorization: Bearer {token}
 - 请求体: { content, message_type?, file_id? }
 - 响应: { message_id, created_at }
 
-#### 4.3.2 发送私聊消息
-- URL: POST /api/messages/private
-- 请求头: Authorization: Bearer {token}
-- 请求体: { receiver_id, content, message_type?, file_id? }
-- 响应: { message_id, created_at }
+#### 5.4.2 发送私聊消息（WebSocket）
+- URL: WS /ws
+- 参数: token
+- 请求: { type: \ private_message\, session_id, content }
+- 响应: { type: \message_sent\, message_id }
 
-### 4.4 文件模块
+### 5.5 文件模块
 
-#### 4.4.1 上传聊天室文件
+#### 5.5.1 上传聊天室文件
 - URL: POST /api/rooms/{room_id}/files
 - 请求头: Authorization: Bearer {token}
 - 请求体: multipart/form-data (file)
 - 响应: { file_id, file_name, file_size, mime_type }
 
-#### 4.4.2 下载文件
+#### 5.5.2 下载文件
 - URL: GET /api/files/{file_id}
 - 请求头: Authorization: Bearer {token}
 - 响应: 文件二进制数据
 
-#### 4.4.3 上传私聊文件
-- URL: POST /api/files/private
-- 请求头: Authorization: Bearer {token}
-- 请求体: multipart/form-data (file, receiver_id)
-- 响应: { file_id, file_name, file_size, mime_type }
+### 5.6 WebSocket
 
-### 4.5 WebSocket
-
-#### 4.5.1 WebSocket连接
+#### 5.6.1 WebSocket连接
 - URL: WS /ws
 - 参数: token
-- 事件: message, notification
+- 事件: room_message, private_message, notification
 
 ---
 
-## 5. 错误码设计
+## 6. 错误码设计
 
-### 5.1 HTTP状态码
+### 6.1 HTTP状态码
 
 | 状态码 | 说明 |
 |--------|------|
@@ -321,7 +344,7 @@
 | 422 | 数据验证失败 |
 | 500 | 服务器内部错误 |
 
-### 5.2 业务错误码
+### 6.2 业务错误码
 
 | 错误码 | 说明 |
 |--------|------|
@@ -341,214 +364,157 @@
 | 2006 | 只有创始人可以解散 |
 | 2007 | 只有创始人可以审批 |
 | 3001 | 接收者不存在 |
+| 3002 | 私聊会话不存在 |
+| 3003 | 非私聊参与者 |
 | 4001 | 文件类型不支持 |
 | 4002 | 文件大小超过限制 |
 
 ---
 
-## 6. 安全设计
+## 7. 安全设计
 
-### 6.1 认证与授权
+### 7.1 认证与授权
 - 密码使用bcrypt加密存储
 - JWT Token认证，有效期24小时
 - Token刷新机制
 - WebSocket连接验证Token
 
-### 6.2 输入校验
+### 7.2 输入校验
 - 邮箱：必须以 @chinaunicom.cn 结尾
 - 密码：6-20字符
 - 用户名：可选，1-50字符
 - 聊天室名称：1-50字符
 - 消息内容：最大5000字符
 
-### 6.3 文件安全
+### 7.3 文件安全
 - 文件类型白名单校验
 - 文件大小限制50MB
 - 文件名UUID化防路径遍历
 - 上传目录与应用目录隔离
+- 私聊聊天文件目录与上传目录隔离
 
-### 6.4 终端识别
+### 7.4 终端识别
 - 通过 User-Agent 识别终端类型（web/android/ios）
 - 存入登录会话表用于审计
 
 ---
 
-## 7. 聊天交互过程
+## 8. 聊天交互过程
 
-### 7.1 整体流程
-
-`
-用户A                                    用户B
-  |                                        |
-  |-------- WebSocket 连接 -------------->|
-  |<------ WebSocket 连接确认 ------------|
-  |                                        |
-  |-------- 登录认证 -------------------->|
-  |<------ 认证成功/失败 -----------------|
-  |                                        |
-  |  (聊天室消息流程)                       |
-  |-------- 发送消息 --------------------->|
-  |     (保存到数据库)                      |
-  |<------ 消息发送成功 -------------------|
-  |         (WebSocket广播)               |
-  |<------ 收到新消息通知 ----------------|
-  |                                        |
-  |  (私聊消息流程)                         |
-  |-------- 发送私聊 --------------------->|
-  |     (保存到数据库)                      |
-  |<------ 消息发送成功 -------------------|
-  |    (WebSocket推送给目标用户)           |
-  |<------ 收到私聊消息 -------------------|
-  |                                        |
-`
-
-### 7.2 聊天室消息流程
+### 8.1 聊天室消息流程（数据库存储）
 
 `
 1. 用户在聊天室输入消息，点击发送
-2. 客户端通过WebSocket发送消息：
-   - 聊天室ID
-   - 消息内容
-   - 消息类型（text/file）
-   - 文件ID（如果是文件消息）
-3. 服务端接收消息，验证：
-   - 用户Token有效性
-   - 用户是否为聊天室成员
-   - 消息内容合规性
+2. 客户端通过WebSocket发送消息
+3. 服务端验证Token和成员资格
 4. 验证通过后：
    - 保存消息到数据库（room_messages表）
    - 通过WebSocket广播给聊天室所有成员
-   - 返回发送成功响应给发送者
-5. 其他成员收到WebSocket消息通知：
-   - 显示新消息提示
-   - 更新消息列表
+5. 其他成员收到WebSocket消息通知
 `
 
-### 7.3 私聊消息流程
+### 8.2 私聊消息流程（文件存储）
 
 `
-1. 用户选择私聊对象，输入消息，点击发送
-2. 客户端通过WebSocket发送消息：
-   - 接收者ID
-   - 消息内容
-   - 消息类型（text/file）
-   - 文件ID（如果是文件消息）
-3. 服务端接收消息，验证：
-   - 用户Token有效性
-   - 接收者是否存在
-4. 验证通过后：
-   - 保存消息到数据库（private_messages表）
-   - 通过WebSocket推送给接收者
-   - 返回发送成功响应给发送者
-5. 接收者收到WebSocket消息：
-   - 显示新消息通知
-   - 更新消息列表
+用户A                                      用户B
+  |                                           |
+  |-------- 发起私聊 ----------------------->|
+  |     (创建private_sessions记录)            |
+  |<------ 会话创建成功 ---------------------|
+  |     (返回session_id, chat_file_path)     |
+  |                                           |
+  |-------- WebSocket消息 ----------------->|
+  |     (实时写入聊天文件)                    |
+  |<------ 消息发送成功 --------------------|
+  |                                           |
+  |  (用户A关闭聊天窗口)                       |
+  |-------- 关闭私聊 ----------------------->|
+  |     (标记user_a_online=0)                |
+  |                                           |
+  |            (用户B仍在聊天)                |
+  |                                           |
+  |-------- 重新打开/恢复 ------------------>|
+  |     (从聊天文件读取历史消息)              |
+  |<------ 历史消息恢复 --------------------|
+  |                                           |
+  |            (用户B也关闭聊天窗口)           |
+  |     (双方都离线，提示保存/删除)           |
 `
 
-### 7.4 文件消息流程
+### 8.3 私聊文件生命周期
 
 `
-1. 用户选择文件上传
-2. 客户端上传文件到服务器：
-   - 聊天室文件：POST /api/rooms/{room_id}/files
-   - 私聊文件：POST /api/files/private
-3. 服务端处理：
-   - 验证文件类型（白名单）
-   - 验证文件大小（最大50MB）
-   - 生成UUID文件名
-   - 保存文件到存储目录
-   - 创建文件记录（room_files或files表）
-4. 返回文件信息：
-   - file_id
-   - file_name
-   - file_size
-   - mime_type
-5. 客户端发送消息时带上file_id
-6. 接收者收到消息后：
-   - 显示文件名和大小
-   - 点击可以下载文件
+┌─────────────────────────────────────────────────────────────┐
+│  发起私聊                                                        │
+  └─────────────────┬─────────────────────────────────────────┘
+                    ▼
+         ┌─────────────────────┐
+         │  创建会话记录        │
+         │  (private_sessions) │
+         └─────────┬───────────┘
+                   ▼
+    ┌────────────────────────────────┐
+    │  双方在线                       │
+    │  消息实时写入聊天文件            │
+    └──────────────┬─────────────────┘
+                   ▼
+    ┌────────────────────────────────┐
+    │  一方关闭聊天窗口               │
+    │  标记该用户离线                 │
+    │  另一方打开可恢复聊天记录       │
+    └──────────────┬─────────────────┘
+                   ▼
+    ┌────────────────────────────────┐
+    │  双方都关闭聊天窗口             │
+    │  提示用户选择：                 │
+    │  - 保存并导出聊天记录           │
+    │  - 直接删除聊天文件             │
+    └────────────────────────────────┘
 `
 
-### 7.5 WebSocket消息格式
-
-#### 7.5.1 聊天室消息
-`json
-{
-   type: room_message,
-  data: {
-    message_id: 123,
-    room_id: 1,
-    sender_id: 10,
-    sender_username: 张三,
-    content: 你好,
-    message_type: text,
-    created_at: 2026-11-04T10:00:00
-  }
-}
-`
-
-#### 7.5.2 私聊消息
+### 8.4 WebSocket私聊消息格式
 `json
 {
   type: private_message,
   data: {
-    message_id: 456,
+    session_id: abc123,
     sender_id: 10,
     sender_username: 张三,
-    content: 在吗,
-    message_type: text,
-    created_at: 2026-11-04T10:01:00
-  }
-}
-`
-
-#### 7.5.3 文件消息
-`json
-{
-  type: room_message,
-  data: {
-    message_id: 789,
-    room_id: 1,
-    sender_id: 10,
-    sender_username: 张三,
-    content: ",
-    message_type: file,
-    file: {
-      file_id: 100,
-      file_name: 报告.pdf,
-      file_size: 1024000,
-      mime_type: application/pdf
-    },
-    created_at: 2026-11-04T10:02:00
+    content: 你好,
+    timestamp: 2026-11-04T10:00:00
   }
 }
 `
 
 ---
 
-## 8. 性能与可靠性
+## 9. 性能与可靠性
 
-### 8.1 性能优化
+### 9.1 性能优化
 - WebSocket长连接复用
 - 数据库索引优化
+- 聊天文件读写缓冲
 
-### 8.2 容错机制
+### 9.2 容错机制
 - WebSocket断线自动重连
 - 心跳保活检测(30秒间隔)
 - 数据库连接池
+- 聊天文件操作异常捕获
 
-### 8.3 监控与日志
+### 9.3 监控与日志
 - 请求日志记录
 - 错误日志记录
 - WebSocket连接状态监控
 - 登录日志记录（时间、IP、终端）
+- 私聊会话创建/关闭日志
 
 ---
 
-## 9. 版本历史
+## 10. 版本历史
 
 | 版本 | 日期 | 修改内容 |
 |------|------|----------|
 | v1.0 | 2026-11-04 | 初始版本 |
 | v1.1 | 2026-11-04 | 新增数据库设计章节，更新用户模块（邮箱绑定、验证码、多点登录），更新聊天室模块（加入审批、成员时间记录） |
 | v1.2 | 2026-11-04 | 新增文件存储表(room_files, files)，新增聊天交互过程章节，补充WebSocket消息格式 |
+| v1.3 | 2026-11-04 | 私聊消息改为文件存储（不存数据库），新增私聊会话表(private_sessions)，新增关闭时提示保存、导出聊天记录、恢复聊天内容等功能 |
