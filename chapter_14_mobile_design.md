@@ -1,4 +1,4 @@
-﻿# 14. 手机端详细设计
+# 14. 手机端详细设计
 
 ## 14.1 技术选型
 
@@ -150,34 +150,117 @@ const config = {
 
 ### 14.5.2 API 接口清单
 
-| 接口                             | 方法   | 说明       |
-| ------------------------------ | ---- | -------- |
-| /api/auth/login                | POST | 登录       |
-| /api/auth/register             | POST | 注册       |
-| /api/auth/logout               | POST | 退出登录     |
-| /api/user/list                 | GET  | 在线用户列表  |
-| /api/room/list                 | GET  | 聊天室列表   |
-| /api/room/create               | POST | 创建聊天室   |
-| /api/room/join/:id             | POST | 加入聊天室   |
-| /api/message/private/:userId   | GET  | 私聊历史记录  |
-| /api/message/room/:roomId      | GET  | 群聊历史记录  |
-| /api/rooms/:roomId/messages    | GET  | 聊天室消息历史 |
-| /api/rooms/:roomId/files       | POST | 上传聊天室文件 |
-| /api/private/:userId/files     | POST | 上传私聊文件   |
-| /api/files/:fileId             | GET  | 下载文件     |
+| 接口                                               | 方法   | 说明             |
+| -------------------------------------------------- | ---- | -------------- |
+| /api/auth/login                                    | POST | 登录             |
+| /api/auth/register                                 | POST | 注册             |
+| /api/auth/logout                                   | POST | 退出登录           |
+| /api/auth/send_code                                | POST | 发送邮箱验证码       |
+| /api/auth/login_code                               | POST | 验证码登录          |
+| /api/auth/refresh                                  | POST | 刷新Token        |
+| /api/users/online                                     | GET  | 在线用户列表        |
+| /api/rooms                                     | GET  | 聊天室列表          |
+| /api/rooms                                   | POST | 创建聊天室          |
+| /api/rooms/{room_id}/apply                                 | POST | 加入聊天室          |
+| /api/rooms/{room_id}/members                          | GET  | 获取聊天室成员        |
+| /api/rooms/{room_id}/messages                         | GET  | 获取聊天室历史消息      |
+| /api/rooms/{room_id}/applications                    | GET  | 获取聊天室入群申请列表   |
+| /api/rooms/{room_id}/apply                            | POST | 申请加入聊天室       |
+| /api/rooms/{room_id}/applications/{application_id}     | POST | 处理入群申请         |
+| /api/rooms/{room_id}/export                           | GET  | 导出聊天室聊天记录     |
+| /api/rooms/{room_id}/leave                         | POST | 用户主动退群         |
+| /api/private/{user_id}                               | GET  | 获取私聊会话信息       |
+| /api/private/{user_id}/messages                      | GET  | 获取私聊历史消息       |
+| /api/messages/room/{room_id}/index                    | GET  | 获取群聊消息索引列表    |
+| /api/messages/private/{user_id}/index                 | GET  | 获取私聊消息索引列表    |
+| /api/messages/room/{room_id}/read                     | POST | 已读群聊消息         |
+| /api/messages/private/{user_id}/read                  | POST | 已读私聊消息         |
+| /api/rooms/{room_id}/files                                  | POST | 上传文件           |
+| /api/files/{file_id}                                 | GET  | 下载文件            |
+| /api/private/{user_id}                        | DELETE | 删除私聊会话        |
 
 ### 14.5.3 WebSocket 消息
 
-| 事件                | 方向 | 说明         |
-| ----------------- | -- | ---------- |
-| connect           | →  | 建立连接       |
-| auth              | →  | 认证 token   |
-| online_users      | ←  | 在线用户列表更新 |
-| private_message   | ↔  | 私聊消息       |
-| room_message      | ↔  | 群聊消息       |
-| user_join_room    | ←  | 用户加入聊天室  |
-| user_leave_room   | ←  | 用户离开聊天室  |
-| disconnect        | ←  | 断开连接       |
+| 事件                  | 方向 | 说明             |
+| ------------------- | -- | -------------- |
+| connect             | →  | 建立连接           |
+| auth                | →  | 认证 token        |
+| online_users        | ←  | 在线用户列表更新      |
+| private_message     | ↔  | 私聊消息           |
+| room_message        | ↔  | 群聊消息           |
+| room_application    | ←  | 入群申请通知        |
+| application_result  | ←  | 入群申请审批结果      |
+| user_join_room      | ←  | 用户加入聊天室       |
+| user_leave_room     | ←  | 用户离开聊天室       |
+| message_read        | ←  | 消息已读通知        |
+| disconnect          | ←  | 断开连接           |
+
+
+#### 14.5.3.1 断线重连机制
+
+采用**指数退避算法**实现自动重连：
+
+| 参数 | 默认值 | 说明 |
+|------|--------|------|
+| 初始间隔 | 1000ms | 首次重连等待时间 |
+| 最大间隔 | 30000ms | 最大等待时间（30秒） |
+| 退避系数 | 2 | 每次失败后间隔翻倍 |
+| 最大重试次数 | 10 | 超过后停止自动重连 |
+
+**重连流程：**
+`
+1. 监听 onClose / onError 事件
+2. 检查重试次数是否超限
+3. 计算等待时间：interval = min(initialInterval * (factor ^ retryCount), maxInterval)
+4. 等待 interval 毫秒后尝试重新连接
+5. 连接成功后重置重试计数器和间隔
+6. 若达到最大重试次数，提示用户手动重试
+`
+
+**实现示例（uni-app）：**
+`javascript
+let retryCount = 0;
+let reconnectTimer = null;
+const initialInterval = 1000;
+const maxInterval = 30000;
+const factor = 2;
+const maxRetries = 10;
+
+function handleClose() {
+    if (retryCount >= maxRetries) {
+        uni.showToast({ title: '连接已断开，请手动重试', icon: 'none' });
+        return;
+    }
+    const interval = Math.min(initialInterval * Math.pow(factor, retryCount), maxInterval);
+    reconnectTimer = setTimeout(() => {
+        connectWebSocket();
+        retryCount++;
+    }, interval);
+}
+
+function connectWebSocket() {
+    uni.connectSocket({ url: WS_URL });
+    // ... 配置监听器
+}
+
+uni.onSocketClose(() => {
+    retryCount = 0;
+    handleClose();
+});
+`
+
+**注意事项：**
+- 重连前需检查网络状态，无网络时延长检测间隔
+- 重连成功后需重新认证 token
+- App 进入后台时可暂停重连，进入前台后恢复
+- 用户主动断开连接时应清除重连状态
+
+### 14.5.4 消息未读状态同步
+
+- 进入聊天窗口时，自动调用已读 API 标记消息为已读
+- 消息列表页面显示每个会话的未读数红点
+- 退出 App 时保留未读状态，下次登录后从服务端同步
+- WebSocket 实时接收消息时更新本地未读数
 
 ---
 

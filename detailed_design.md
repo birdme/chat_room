@@ -160,39 +160,49 @@
 ### 4.1 文件命名规则
 
 #### 私聊
-`
-/data/private_chats/{min_user_id}_{max_user_id}.txt
-`
-例如：用户1和用户5聊天 → 1_5.txt
-- 使用min/max确保同一对用户无论谁先发起都是同一个文件
+- 格式：`private_{小用户ID}-{大用户ID}.json`
+- 例如用户A（ID=3）与用户B（ID=8）的私聊记录 → `private_3-8.json`
 
 #### 聊天室
-`
-/data/room_chats/room_{room_id}.txt
-`
-例如：聊天室ID为3 → 
-oom_3.txt
+- 格式：`room_{room_id}.json`
+- 例如ID为5的聊天室记录 → `room_5.json`
+
+#### 文件存储示例
+```
+chat_records/
+├── private_1-2.json
+├── private_4-9.json
+└── room_5.json
+```
 
 ### 4.2 文件格式
-`
-[2026-11-04 10:00:00] [张三] 你好
-[2026-11-04 10:00:05] [李四] 在的，有什么事？
-[2026-11-04 10:01:00] [张三] 看看这个文件
-[2026-11-04 10:01:10] [李四] 好的，我下载看看
-`
+- 每行一条JSON记录（JSONL格式）
+- 每条记录的字段：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| msg_id | string | 消息唯一ID，格式 `{sender_id}_{timestamp_ms}` |
+| sender_id | integer | 发送者用户ID |
+| sender_name | string | 发送者用户名 |
+| content | string | 消息内容（文本消息） |
+| timestamp | string | ISO 8601格式时间戳 |
+| msg_type | string | 消息类型：text / file / image |
+| file_name | string | 文件名（当msg_type为file或image时） |
+| file_size | integer | 文件大小（字节，当msg_type为file或image时） |
+
+#### 示例记录
+`{`"msg_id"`: `"3_1743782400123"`, `"sender_id"`: 3, `"sender_name"`: `"userA"`, `"content"`: `"你好！"`, `"timestamp"`: `"2025-04-04T12:00:00.123Z"`, `"msg_type"`: `"text"`}`
+`{`"msg_id"`: `"5_1743782500456"`, `"sender_id"`: 5, `"sender_name"`: `"userB"`, `"content"`: `"收到"`, `"timestamp"`: `"2025-04-04T12:01:40.456Z"`, `"msg_type"`: `"text"`}`
 
 ### 4.3 核心设计理念
 
-| 特性 | 设计 |
-|------|------|
-| 文件唯一性 | 私聊按双方ID固定，聊天室按房间ID固定 |
-| 历史保留 | 永久保留所有聊天记录 |
-| 默认显示 | 默认加载最近2天的消息 |
-| 用户导出 | 用户可随时导出完整聊天记录 |
-| 定期清理 | 系统可配置定期清理（如超过30天自动归档或删除） |
+1. **去中心化存储**：不使用数据库存储消息，完全依赖文件系统
+2. **简化架构**：避免消息数据库的高并发写入压力，适合内网低并发场景
+3. **易于维护**：可直接查看和备份文件，运维简单
+4. **单文件设计**：每个聊天会话一个文件，写入时追加，读取时按行解析
+5. **消息ID策略**：`{sender_id}_{timestamp_ms}` 复合结构，天然按时间排序，兼顾发送者可追溯性
 
----
-
+> 注意：同一毫秒内同一用户发送多条消息的概率极低，可忽略冲突风险。
 ## 5. API接口设计
 
 ### 5.1 用户模块
