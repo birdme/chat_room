@@ -153,6 +153,20 @@
 | created_at | DATETIME | NOT NULL | 申请时间 |
 | processed_at | DATETIME | | 处理时间 |
 
+
+### 3.2.10 message_read_status - 未读消息状态表
+| 字段名 | 类型 | 约束 | 说明 |
+|--------|------|------|------|
+| user_id | INTEGER | NOT NULL, FK, (user_id, room_id) 联合主键 | 用户ID |
+| room_id | INTEGER | NOT NULL, FK, (user_id, room_id) 联合主键 | 聊天室ID |
+| last_read_time | DATETIME | NOT NULL | 最后阅读时间 |
+| updated_at | DATETIME | NOT NULL | 更新时间 |
+
+**说明**：
+- 采用 (user_id, room_id) 联合主键，每用户每聊天室一条记录
+- 通过 last_read_time 与消息的时间戳比对，计算未读消息数
+- 不依赖任何自增ID，避免引用索引表ID的问题
+
 ---
 
 ## 4. 聊天文件存储规则
@@ -182,13 +196,13 @@ chat_records/
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | msg_id | string | 消息唯一ID，格式 `{sender_id}_{timestamp_ms}` |
-| sender_id | integer | 发送者用户ID |
+| sender_id | number | 发送者用户ID |
 | sender_name | string | 发送者用户名 |
 | content | string | 消息内容（文本消息） |
 | timestamp | string | ISO 8601格式时间戳 |
 | msg_type | string | 消息类型：text / file / image |
 | file_name | string | 文件名（当msg_type为file或image时） |
-| file_size | integer | 文件大小（字节，当msg_type为file或image时） |
+| file_size | number | 文件大小（字节，当msg_type为file或image时） |
 
 #### 示例记录
 `{`"msg_id"`: `"3_1743782400123"`, `"sender_id"`: 3, `"sender_name"`: `"userA"`, `"content"`: `"你好！"`, `"timestamp"`: `"2025-04-04T12:00:00.123Z"`, `"msg_type"`: `"text"`}`
@@ -196,13 +210,78 @@ chat_records/
 
 ### 4.3 核心设计理念
 
-1. **去中心化存储**：不使用数据库存储消息，完全依赖文件系统
+1. **文件化存储**：不使用数据库存储消息，完全依赖文件系统
 2. **简化架构**：避免消息数据库的高并发写入压力，适合内网低并发场景
 3. **易于维护**：可直接查看和备份文件，运维简单
 4. **单文件设计**：每个聊天会话一个文件，写入时追加，读取时按行解析
-5. **消息ID策略**：`{sender_id}_{timestamp_ms}` 复合结构，天然按时间排序，兼顾发送者可追溯性
+5. **消息ID策略**：`{sender_id}_{timestamp_ms}` 复合结构，天然记录发送者身份与时间戳，排序依赖文件中行的物理追加顺序，兼顾发送者可追溯性
 
-> 注意：同一毫秒内同一用户发送多条消息的概率极低，可忽略冲突风险。
+> 注意：同一毫秒内同一用户发送多条消息的概率极低，可忽略冲突风险。消息的全局排序依据文件中行的物理追加顺序（后追加的行即较新的消息）。
+
+### 4.4 并发写入保护
+
+#### 4.4.1 文件锁实现示例（Python）
+
+> **说明**：以下实现同时兼容 Linux（fcntl）和 Windows（portalocker），
+> 使用非阻塞模式+重试机制（最多3次，间隔100ms），与失败处理策略保持一致。
+
+`python
+import os
+import time
+
+def write_message(file_path, message, max_retries=3, retry_interval=0.1):
+    """向聊天文件追加消息，使用文件锁防止并发写入冲突。
+    
+    参数:
+        file_path: 聊天文件路径
+        message: 待写入的消息文本
+        max_retries: 最大重试次数（默认3次）
+        retry_interval: 重试间隔秒数（默认100ms）
+        
+    返回:
+        True 写入成功，False 超过重试次数后仍无法获取锁
+        
+    异常:
+        非锁相关的 IO 异常会直接向上抛出
+    """
+    # Linux / macOS 使用 fcntl.flock
+    if os.name == 'posix':
+        import fcntl
+        for attempt in range(max_retries):
+            try:
+                with open(file_path, 'a') as f:
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    try:
+                        f.write(message + '\\n')
+                        f.flush()
+                        return True
+                    finally:
+                        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            except BlockingIOError:
+                if attempt == max_retries - 1:
+                    return False
+                time.sleep(retry_interval)
+    # Windows 使用 portalocker 库（需先安装：pip install portalocker）
+    else:
+        import portalocker
+        for attempt in range(max_retries):
+            try:
+                with open(file_path, 'a') as f:
+                    portalocker.lock(f, portalocker.LOCK_EX | portalocker.LOCK_NB)
+                    try:
+                        f.write(message + '\\n')
+                        f.flush()
+                        return True
+                    finally:
+                        portalocker.unlock(f)
+            except portalocker.LockException:
+                if attempt == max_retries - 1:
+                    return False
+                time.sleep(retry_interval)
+`
+
+> **注意**：Windows 环境下需要先安装 portalocker：pip install portalocker
+
 ## 5. API接口设计
 
 ### 5.1 用户模块
@@ -210,7 +289,7 @@ chat_records/
 #### 5.1.1 注册
 - URL: POST /api/auth/register
 - 请求体: { email, password, username? }
-- 响应: { user_id, email }
+- 响应: { user_id, email, username }
 
 #### 5.1.2 登录
 - URL: POST /api/auth/login
@@ -367,8 +446,13 @@ chat_records/
 
 ### 7.1 认证与授权
 - 密码使用bcrypt加密存储
-- JWT Token认证，有效期24小时
-- Token刷新机制
+- JWT Token认证，采用 Access Token + Refresh Token 双Token机制
+  - Access Token：有效期2小时，用于API请求认证
+  - Refresh Token：有效期7天，用于获取新的 Access Token
+- 无感刷新流程：
+  1. 客户端在检测到 Access Token 即将过期（剩余5分钟）时，自动调用 POST /api/auth/refresh 获取新 Token
+  2. 后端验证 Refresh Token 有效性后，返回新的 Access Token
+  3. 若 Refresh Token 过期（7天未活跃），用户需重新登录
 - WebSocket连接验证Token
 
 ### 7.2 输入校验
@@ -400,7 +484,7 @@ chat_records/
   |                                           |
   |-------- 发送消息 ----------------------->|
   |     (验证成员资格)                         |
-  |     (写入 room_{room_id}.txt)            |
+  |     (写入 room_{room_id}.json)            |
   |<------ 消息发送成功 --------------------|
   |         (WebSocket广播)                  |
   |<------ 收到新消息通知 -------------------|
@@ -412,7 +496,7 @@ chat_records/
 用户A                                      用户B
   |                                           |
   |-------- 发送私聊消息 -------------------->|
-  |     (写入 {min}_{max}.txt)               |
+  |     (写入 {min}_{max}.json)               |
   |<------ 消息发送成功 --------------------|
   |         (WebSocket推送)                  |
   |<------ 收到新消息通知 -------------------|
@@ -488,7 +572,6 @@ chat_records/
 ### 10.1 性能优化
 - WebSocket长连接复用
 - 聊天文件读写缓冲
-- 文件按时间索引快速定位
 
 ### 10.2 容错机制
 - WebSocket断线自动重连
@@ -563,5 +646,7 @@ chat_records/
 | 版本 | 日期 | 修改内容 |
 |------|------|----------|
 | v1.5 | 2026-11-05 | 新增前端成员列表弹窗功能，方便用户查看聊天室成员 |
+
+
 
 
