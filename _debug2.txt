@@ -1,2 +1,0 @@
-未读消息表设计有问题 ✅ 已解决
-- **位置**: detailed_design.md 第3.2.10节 message_read_st
