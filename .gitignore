@@ -1,4 +1,4 @@
-__pycache__/
+﻿__pycache__/
 *.pyc
 node_modules/
 *.log
@@ -9,3 +9,8 @@ venv/
 *.zip
 *.exe
 .DS_Store
+# Build output
+web/dist/
+web/*/AppData/
+web/tmp_test.json
+chat.db

@@ -134,6 +134,18 @@ content
 | 解决方案 | 用 Python 脚本生成文件；或分批写入 |
 | 已解决 | ✅ 已解决（用 Python 生成器脚本） |
 
+
+
+### 11. 缺少 app/main.py 入口文件
+
+| 项目 | 内容 |
+|---|---|
+| 现象 | uvicorn 启动 app.main:app 时报 ModuleNotFoundError: No module named 'app.main' |
+| 触发场景 | 执行 uvicorn app.main:app --reload |
+| 根因 | FastAPI 应用代码全在 app/__init__.py 的 create_app() 中，但缺少 app/main.py 文件来实例化和导出 app 对象；run.py 入口仅在 if __name__ == __main__ 块中运行，不作为可 import 的模块入口 |
+| 解决方案 | 在 app/ 下创建 app/main.py，内容为 from app import create_app; app = create_app() |
+| 已解决 | ✅ 是（2026-11-17 创建） |
+
 ## 未解决/待改进问题
 
 ### A. 跨 Shell 命令链兼容性

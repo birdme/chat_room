@@ -176,3 +176,14 @@ D:\chat_room\backend\
 
 #### 2026-11-17
 - **新增** TokenResponse schema(app/schemas/user.py): 令牌响应模型
+
+
+---
+## 更新记录
+
+
+#### 2026-11-17（下午）
+- **已修复** 创建 app/main.py 入口文件（create_app() 工厂导出 app），解决 uvicorn app.main:app ImportError
+- **已验证** python -c "from app.main import app; print('Import OK')" 成功
+- **待验证** uvicorn app.main:app --reload 启动后 /api/auth/register 和 /api/auth/login 接口的完整流程
+- **记录** problem_log.md 新增第 11 条「缺少 app/main.py 入口文件」

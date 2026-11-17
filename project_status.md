@@ -29,7 +29,7 @@
 
 | 模块             | 状态      | 说明                                                              |
 | -------------- | -------- | --------------------------------------------------------------- |
-| 应用工厂 main.py | ✅ 已完成   | FastAPI 实例化，CORS，静态文件挂载                                       |
+| 入口 main.py     | ✅ 已补全   | app/main.py（由 create_app() 工厂函数导出 app 实例）; run.py 作备用入口                                       |
 | Config 配置     | ✅ 已完成   | settings, SECRET_KEY, DB 配置等                                    |
 | Security 安全  | ✅ 已完成   | JWT 生成/验证，密码哈希，OAuth2                                         |
 | Database      | ✅ 已完成   | SQLite + SQLAlchemy 初始化                                         |

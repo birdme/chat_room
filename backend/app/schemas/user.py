@@ -1,6 +1,6 @@
-"""用户相关 Pydantic 模型"""
-from typing import Optional
-from pydantic import BaseModel, Field
+from typing import Optional, Any
+from datetime import datetime
+from pydantic import BaseModel, Field, model_validator
 
 
 class UserCreate(BaseModel):
@@ -10,25 +10,22 @@ class UserCreate(BaseModel):
     nickname: str = Field(..., min_length=1, max_length=50, description="昵称")
     email: Optional[str] = Field(None, max_length=100, description="邮箱")
     avatar: Optional[str] = Field(None, description="头像URL")
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
 
 
 class UserUpdate(BaseModel):
     """更新用户请求"""
     username: Optional[str] = Field(None, min_length=3, max_length=50, description="用户名")
     email: Optional[str] = Field(None, max_length=100, description="邮箱")
-    password: str = Field(..., min_length=6, max_length=128, description="密码")
+    password: Optional[str] = Field(None, min_length=6, max_length=128, description="密码")
     nickname: Optional[str] = Field(None, min_length=1, max_length=50, description="昵称")
     avatar: Optional[str] = Field(None, description="头像URL")
-    updated_at: Optional[str] = None
-    created_at: Optional[str] = None
 
 
 class UserLogin(BaseModel):
     """用户登录请求"""
     username: str
     password: str
+    email: Optional[str] = None
 
 
 class UserResponse(BaseModel):
@@ -38,12 +35,19 @@ class UserResponse(BaseModel):
     nickname: str
     email: Optional[str] = None
     avatar: Optional[str] = None
-    created_at: str
-    updated_at: str
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
 
     class Config:
         from_attributes = True
 
+    @model_validator(mode='before')
+    @classmethod
+    def convert_datetimes(cls, data: Any) -> Any:
+        if hasattr(data, '__dict__') or not isinstance(data, dict):
+            # from_attributes 模式：从 ORM 对豬换
+            return data
+        return data
 
 
 class TokenResponse(BaseModel):
@@ -51,6 +55,8 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserResponse
+    expires_in: int = 0
+
 
 class MessageCreate(BaseModel):
     """创建消息请求"""

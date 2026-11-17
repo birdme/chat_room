@@ -38,9 +38,7 @@ def register(data: UserCreate, db: Session = Depends(get_db)):
 
 @router.post("/login", response_model=TokenResponse)
 def login(data: UserLogin, db: Session = Depends(get_db)):
-    if not data.email and not data.username:
-        raise HTTPException(status_code=400, detail="用户名或邮箱不能为空")
-    user = authenticate_user(db, username=data.username, email=data.email, password=data.password)
+    user = authenticate_user(db, username=data.username, email=data.email or None, password=data.password)
     if not user:
         raise HTTPException(status_code=401, detail="用户名/邮箱或密码错误")
     update_last_login(db, user.id)
