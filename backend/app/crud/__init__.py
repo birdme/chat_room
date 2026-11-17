@@ -11,6 +11,11 @@ from app.crud.message import (
     create_message, get_message, get_room_messages,
     search_messages, delete_message, pin_message, create_attachment,
 )
+from app.crud.private_chat import (
+    get_private_chat, get_private_chat_by_users, create_private_chat,
+    is_private_chat_participant, get_user_private_chats, delete_private_chat,
+)
+from app.crud.write_user import *
 
 __all__ = [
     "get_user", "get_user_by_username", "get_users",
@@ -20,4 +25,6 @@ __all__ = [
     "get_room_members", "get_user_rooms", "is_room_member",
     "create_message", "get_message", "get_room_messages",
     "search_messages", "delete_message", "pin_message", "create_attachment",
+    "get_private_chat", "get_private_chat_by_users", "create_private_chat",
+    "is_private_chat_participant", "get_user_private_chats", "delete_private_chat",
 ]

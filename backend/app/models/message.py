@@ -18,7 +18,8 @@ class Message(Base):
     __tablename__ = "messages"
 
     id = Column(Integer, primary_key=True, index=True)
-    room_id = Column(Integer, ForeignKey("rooms.id"), nullable=False, index=True)
+    room_id = Column(Integer, ForeignKey("rooms.id"), index=True, nullable=True)
+    private_chat_id = Column(Integer, ForeignKey("private_chats.id"), index=True, nullable=True)
     sender_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     msg_type = Column(String(20), default=MessageType.TEXT)
     content = Column(Text, default="")
@@ -32,6 +33,7 @@ class Message(Base):
 
     sender = relationship("User", foreign_keys=[sender_id])
     room = relationship("Room", back_populates="messages")
+    private_chat = relationship("PrivateChat", back_populates="messages")
     attachments = relationship("Attachment", back_populates="message", lazy="dynamic")
 
     def get_mentions_list(self):

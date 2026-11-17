@@ -25,3 +25,5 @@ class User(Base):
 
     messages = relationship("Message", back_populates="sender", lazy="dynamic")
     rooms = relationship("Room", secondary="room_members", back_populates="members")
+    private_chats_initiated = relationship("PrivateChat", foreign_keys="PrivateChat.user1_id", back_populates="user1", lazy="dynamic")
+    private_chats_received = relationship("PrivateChat", foreign_keys="PrivateChat.user2_id", back_populates="user2", lazy="dynamic")
