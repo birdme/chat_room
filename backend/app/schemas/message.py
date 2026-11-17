@@ -1,0 +1,48 @@
+from typing import Optional, List
+from pydantic import BaseModel, Field
+from datetime import datetime
+
+
+class AttachmentResponse(BaseModel):
+    id: int
+    message_id: int
+    filename: str
+    original_name: str
+    file_size: int
+    mime_type: str
+    created_at: str
+
+    model_config = {"from_attributes": True}
+
+
+class MessageCreate(BaseModel):
+    room_id: int = Field(..., description="聊天室ID")
+    msg_type: Optional[str] = Field(default="text", pattern=r"^(text|image|file|system|notice)$")
+    content: Optional[str] = Field(default="", description="内容")
+    reply_to: Optional[int] = Field(default=0, description="回复的消息ID")
+
+
+class MessageResponse(BaseModel):
+    id: int
+    room_id: int
+    sender_id: int
+    sender_name: str = ""
+    sender_avatar: str = ""
+    msg_type: str
+    content: str
+    reply_to: int
+    is_pinned: bool
+    attachments: List[AttachmentResponse] = []
+    created_at: str
+    updated_at: str
+
+    model_config = {"from_attributes": True}
+
+
+class MessageSearch(BaseModel):
+    room_id: int
+    keyword: Optional[str] = ""
+    sender_id: Optional[int] = None
+    msg_type: Optional[str] = None
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=50, ge=1, le=200)

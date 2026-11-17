@@ -1,0 +1,51 @@
+import json
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, ForeignKey
+from sqlalchemy.orm import relationship
+from datetime import datetime, timezone
+
+from app.database import Base
+
+
+class MessageType:
+    TEXT = "text"
+    IMAGE = "image"
+    FILE = "file"
+    SYSTEM = "system"
+    NOTICE = "notice"
+
+
+class Message(Base):
+    __tablename__ = "messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    room_id = Column(Integer, ForeignKey("rooms.id"), nullable=False, index=True)
+    sender_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    msg_type = Column(String(20), default=MessageType.TEXT)
+    content = Column(Text, default="")
+    reply_to = Column(Integer, default=0)
+    is_pinned = Column(Boolean, default=False, index=True)
+    is_deleted = Column(Boolean, default=False)
+    mentions = Column(Text, default="[]", comment="JSON array of mentioned user IDs")
+    edit_history = Column(Text, default="[]", comment="JSON array of {content, edited_at}")
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    sender = relationship("User", foreign_keys=[sender_id])
+    room = relationship("Room", back_populates="messages")
+    attachments = relationship("Attachment", back_populates="message", lazy="dynamic")
+
+    def get_mentions_list(self):
+        if not self.mentions:
+            return []
+        try:
+            return json.loads(self.mentions)
+        except (json.JSONDecodeError, TypeError):
+            return []
+
+    def get_edit_history_list(self):
+        if not self.edit_history:
+            return []
+        try:
+            return json.loads(self.edit_history)
+        except (json.JSONDecodeError, TypeError):
+            return []

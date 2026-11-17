@@ -1,0 +1,79 @@
+"""
+用户 CRUD
+"""
+from typing import Optional, List
+from sqlalchemy.orm import Session
+from datetime import datetime, timezone
+
+from app.models.user import User
+from app.core.security import hash_password, verify_password
+
+
+def get_user(db: Session, user_id: int) -> Optional[User]:
+    return db.query(User).filter(User.id == user_id).first()
+
+
+def get_user_by_username(db: Session, username: str) -> Optional[User]:
+    return db.query(User).filter(User.username == username).first()
+
+
+def get_user_by_email(db: Session, email: str) -> Optional[User]:
+    """通过邮箱查找用户"""
+    return db.query(User).filter(User.email == email).first()
+
+
+def get_users(db: Session, skip: int = 0, limit: int = 100) -> List[User]:
+    return db.query(User).offset(skip).limit(limit).all()
+
+
+def create_user(db: Session, username: str, password: str, nickname: str,
+                email: str = "", avatar: str = "") -> User:
+    user = User(
+        username=username,
+        password_hash=hash_password(password),
+        nickname=nickname,
+        email=email,
+        avatar=avatar,
+        last_login=datetime.now(timezone.utc),
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def update_user(db: Session, user_id: int, **kwargs) -> Optional[User]:
+    user = get_user(db, user_id)
+    if not user:
+        return None
+    if "password" in kwargs:
+        kwargs["password_hash"] = hash_password(kwargs.pop("password"))
+    for key, value in kwargs.items():
+        if value is not None and hasattr(user, key):
+            setattr(user, key, value)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def update_last_login(db: Session, user_id: int) -> Optional[User]:
+    user = get_user(db, user_id)
+    if user:
+        user.last_login = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(user)
+    return user
+
+
+def authenticate_user(db: Session, username: Optional[str] = None,
+                      email: Optional[str] = None, password: str = "") -> Optional[User]:
+    """根据 username 或 email 认证用户"""
+    if email:
+        user = get_user_by_email(db, email)
+    else:
+        user = get_user_by_username(db, username) if username else None
+    if not user or not user.is_active:
+        return None
+    if not verify_password(password, user.password_hash):
+        return None
+    return user

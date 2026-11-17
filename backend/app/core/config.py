@@ -1,34 +1,38 @@
+# D:\chat_room\backend\app\core\config.py
 from pydantic_settings import BaseSettings
 from typing import List
 import os
 
 class Settings(BaseSettings):
+    # 项目信息
+    PROJECT_NAME: str = "Chat Room API"
+    PROJECT_VERSION: str = "1.0.0"
+    PROJECT_DESCRIPTION: str = "A real-time chat room application"
+
     # 服务配置
-    HOST: str = \"0.0.0.0\"
+    HOST: str = "0.0.0.0"
     PORT: int = 8000
     DEBUG: bool = True
-    
+
     # 数据库
-    DATABASE_URL: str = \"sqlite:///./data/chat.db\"
-    
+    DATABASE_URL: str = "sqlite:///./data/chat.db"
+
     # JWT
-    SECRET_KEY: str = \"your-secret-key-change-in-production\"
-    ALGORITHM: str = \"HS256\"
+    SECRET_KEY: str = "your-secret-key-change-in-production"
+    ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-    
+
     # CORS
-    CORS_ORIGINS: str = \"http://localhost:5173,http://localhost:8080\"
-    
+    ALLOWED_ORIGINS: List[str] = ["http://localhost:5173", "http://localhost:8080"]
+
     # 文件上传
-    UPLOAD_DIR: str = \"./data/uploads\"
-    MAX_FILE_SIZE: int = 50 * 1024 * 1024  # 50MB
-    
-    @property
-    def cors_origins_list(self) -> List[str]:
-        return [origin.strip() for origin in self.CORS_ORIGINS.split(',')]
-    
-    class Config:
-        env_file = \".env\"
-        case_sensitive = True
+    UPLOAD_DIR: str = "./data/uploads"
+    MAX_UPLOAD_SIZE: int = 50 * 1024 * 1024  # 50MB
+    STATIC_URL_PREFIX: str = "/static"
+
+    # 速率限制
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_DEFAULT: str = "60/minute"      # 默认接口速率
+    RATE_LIMIT_AUTH: str = "10/minute"         # 认证接口速率
 
 settings = Settings()

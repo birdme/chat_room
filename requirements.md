@@ -191,15 +191,15 @@
 | id | INTEGER | 主键，自增 |
 | room_id | INTEGER | 聊天室ID |
 | user_id | INTEGER | 用户ID |
-| role | TEXT | 角色（admin/member） |
+| role | TEXT | 角色（founder / admin / member） |
 
 ---
 
 ## 6. 接口设计（概要）
 
 ### 6.1 用户接口
-- POST /api/register - 用户注册
-- POST /api/login - 用户登录
+- POST /api/auth/register - 用户注册
+- POST /api/auth/login - 用户登录
 - GET /api/users - 获取用户列表
 - GET /api/users/online - 获取在线用户列表
 
@@ -209,12 +209,12 @@
 ### 6.3 聊天室接口
 - POST /api/rooms - 创建聊天室
 - GET /api/rooms - 获取聊天室列表
-- POST /api/rooms/:id/join - 加入聊天室
-- POST /api/rooms/:id/leave - 退出聊天室
+- POST /api/rooms/{room_id}/join - 加入聊天室
+- POST /api/rooms/{room_id}/leave - 退出聊天室
 
 ### 6.4 文件接口
-- POST /api/upload - 上传文件
-- GET /api/files/:id - 下载文件
+- POST /api/rooms/{room_id}/files - 上传文件
+- GET /api/files/{file_id} - 下载文件
 
 ---
 

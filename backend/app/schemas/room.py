@@ -1,0 +1,41 @@
+from typing import Optional, List
+from pydantic import BaseModel, Field
+
+
+class RoomCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100, description="聊天室名称")
+    description: Optional[str] = Field(default="", description="简介")
+    type: Optional[str] = Field(default="group", pattern=r"^(group|private)$")
+    max_members: Optional[int] = Field(default=200, ge=1, le=10000)
+
+
+class RoomUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=100)
+    description: Optional[str] = None
+    max_members: Optional[int] = Field(None, ge=1, le=10000)
+    is_active: Optional[bool] = None
+
+
+class RoomMemberResponse(BaseModel):
+    id: int
+    username: str
+    nickname: str
+    avatar: str
+    role: str
+
+    model_config = {"from_attributes": True}
+
+
+class RoomResponse(BaseModel):
+    id: int
+    name: str
+    description: str
+    type: str
+    owner_id: int
+    max_members: int
+    is_active: bool
+    member_count: int = 0
+    created_at: str
+    updated_at: str
+
+    model_config = {"from_attributes": True}
