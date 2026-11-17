@@ -1,25 +1,25 @@
 # 📋 项目整体状态总结报告
 
-> 生成日期：2026-11-16
-> 最近更新：services 层已全部完成
+> 生成日期：2026-11-17
+> 最近更新：WebSocket 模块（manager / handlers / heartbeat）完成，CRUD、Schemas、文档同步更新
 
 ---
 
 ## 一、项目结构现状
 
 \chat_room/
-├── backend/         ✅ 后端 (FastAPI) - 已完成主要开发
+├── backend/         ✅ 后端 (FastAPI)
 │   └── app/
-│       ├── core/       ✅ config, security, database
-│       ├── models/     ✅ user, chat_room, message, application
-│       ├── api/        ✅ auth, room, message, private, file, search, cleanup
-│       ├── crud/       ✅
-│       ├── schemas/    ✅
-│       ├── services/   ✅ 已创建（6 个文件：auth_service, room_service, message_service, file_service, admin_service, __init__）
-│       ├── websocket/  ❌ 空（无 websocket 目录）
-│       └── utils/      ❌ 空（无 utils 目录）
-├── web/             🔶 前端 (Vue.js) - 目录结构存在，**无任何代码文件**
-├── mobile/          🔶 手机端 (uni-app) - 目录结构存在，**无任何代码文件**
+│       ├── core/        ✅ config, security, database
+│       ├── models/      ✅ user, room, message, attachment, private_chat
+│       ├── api/         ✅ auth, room, message, private, file, search, cleanup
+│       ├── crud/        ✅ user, room, message, **private_chat（已补全）**
+│       ├── schemas/     ✅ user, room, message, **private_chat（已补全）**
+│       ├── services/    ✅ 6 个文件（auth/room/message/file/admin + __init__）
+│       ├── websocket/   ✅ **manager.py, handlers.py, heartbeat.py（已补全）**
+│       └── api/ws.py    ✅ **精简为认证+路由转发薄层**
+├── web/             🔶 前端 (Vue.js) - 目录结构存在，**无代码文件**
+├── mobile/          🔶 手机端 (uni-app) - 目录结构存在，**无代码文件**
 ├── docs/            ✅ detailed_design.md, 任务书.md, requirements.md, 修改建议清单.md
 └── tests/           ❌ 不存在
 
@@ -27,24 +27,37 @@
 
 ## 二、后端完成情况 ✅
 
-| 模块             | 状态    | 说明                                                              |
-| -------------- | ------- | --------------------------------------------------------------- |
-| 应用工厂 main.py | ✅ 已完成 | FastAPI 实例化，CORS，静态文件挂载                                       |
-| Config 配置     | ✅ 已完成 | settings, SECRET_KEY, DB 配置等                                    |
-| Security 安全  | ✅ 已完成 | JWT 生成/验证，密码哈希，OAuth2                                         |
-| Database      | ✅ 已完成 | SQLite + SQLAlchemy 初始化                                         |
-| Models        | ✅ 已完成 | User, ChatRoom, ChatRoomMember, MessageIndex, RoomApplication, LoginSession |
-| API routes    | ✅ 已完成 | auth, room, message, private, file, search, cleanup 全部实现          |
-| CRUD          | ✅ 已完成 | user, room, message, attachment 全部实现                             |
-| Schemas       | ✅ 已完成 | user, room, message, attachment 全部实现                             |
-| **Services**  | ✅ **已完成** | **auth_service.py**（注册/登录/Token刷新/个人信息）<br>**room_service.py**（创建/加入/退出/成员管理/CRUD）<br>**message_service.py**（发送/删除/置顶/搜索/文件消息）<br>**file_service.py**（上传/类型校验/大小限制/路径管理）<br>**admin_service.py**（用户管理/聊天室管理/系统统计/历史查询） |
-| WebSocket     | ❌ 未创建 | 任务书要求有 websocket/ 目录（manager.py, handlers.py, heartbeat.py）     |
-| Utils         | ❌ 未创建 | 任务书要求有 utils/ 目录（file_lock.py, file_utils.py, response.py, validators.py） |
-| Tests         | ❌ 不存在 | 后端测试目录和代码均未创建                                                     |
+| 模块             | 状态      | 说明                                                              |
+| -------------- | -------- | --------------------------------------------------------------- |
+| 应用工厂 main.py | ✅ 已完成   | FastAPI 实例化，CORS，静态文件挂载                                       |
+| Config 配置     | ✅ 已完成   | settings, SECRET_KEY, DB 配置等                                    |
+| Security 安全  | ✅ 已完成   | JWT 生成/验证，密码哈希，OAuth2                                         |
+| Database      | ✅ 已完成   | SQLite + SQLAlchemy 初始化                                         |
+| Models        | ✅ 已完成   | User, Room, room_members, Message, Attachment, PrivateChat          |
+| API routes    | ✅ 已完成   | auth, room, message, private, file, search, cleanup 全部实现          |
+| CRUD          | ✅ **已补全** | user, room, message, **private_chat（新建，含6个函数）**              |
+| Schemas       | ✅ **已补全** | user, room, message, **private_chat（新建，含创建/响应/列表schema）**  |
+| Services      | ✅ 已完成   | auth_service, room_service, message_service, file_service, admin_service |
+| **WebSocket** | ✅ **已补全** | **独立 app/websocket/ 目录（3个文件）：**<br>**manager.py** — 暴露单例 ConnectionManager<br>**handlers.py** — 消息分发（房间/私聊/心跳），db_session 注入<br>**heartbeat.py** — HeartbeatMonitor 自动追踪+超时清理<br>**api/ws.py** — 精简为令牌认证 + 路由到 handlers |
+| Utils         | ❌ 未创建   | 任务书要求 utils/ 目录（file_lock.py, file_utils.py, response.py, validators.py） |
+| Tests         | ❌ 不存在   | 后端测试目录和代码均未创建                                                     |
 
 ---
 
-## 三、前端 Web 端完成情况 🔶
+## 三、Models 层状态
+
+| 模型 | 表名 | 状态 | 说明 |
+|------|------|------|------|
+| **User** | users | ✅ 已实现 | id, username, email, password_hash, avatar_url, created_at, updated_at；private_chats_initiated / private_chats_received 关系 |
+| **Room** | rooms | ✅ 已实现 | id, name, description, creator_id, member_ids(JSON), is_private, created_at, updated_at |
+| **room_members** | (关联表) | ✅ 已实现 | user_id, room_id 关联 |
+| **Message** | messages | ✅ 已实现 | id, room_id, **private_chat_id**, sender_id, content, msg_type, status, mentions, edit_history, reply_to, created_at, updated_at |
+| **Attachment** | attachments | ✅ 已实现 | id, message_id, filename, original_filename, file_size, file_type, file_url, created_at |
+| **PrivateChat** | private_chats | ✅ 已实现 | id, user1_id, user2_id, created_at, updated_at；messages 关系 |
+
+---
+
+## 四、前端 Web 端完成情况 🔶
 
 | 模块   | 状态    | 说明                                                   |
 | ------ | ------- | ------------------------------------------------------ |
@@ -54,7 +67,7 @@
 
 ---
 
-## 四、手机端（uni-app）完成情况 🔶
+## 五、手机端（uni-app）完成情况 🔶
 
 | 模块   | 状态    | 说明                                       |
 | ------ | ------- | ------------------------------------------ |
@@ -64,7 +77,7 @@
 
 ---
 
-## 五、文档状态
+## 六、文档状态
 
 | 文档             | 状态   | 说明                |
 | -------------- | ----  | ----------------- |
@@ -72,16 +85,17 @@
 | detailed_design.md | ✅ 完整 | 含详细设计、消息格式、API 定义 |
 | requirements.md | ✅ 完成 | 需求文档              |
 | 修改建议清单.md    | ✅ 完成 | 问题追踪              |
+| **project_status.md** | ✅ **已更新** | **WebSocket/CRUD/Schemas 状态同步** |
 
 ---
 
-## 六、核心差距总表
+## 七、核心差距总表
 
-| 待完成项                  | 优先级 | 工作量评估                 |
-| ----------------------- | ------ | ------------------------ |
-| ~~后端 services/~~      | ~~P0~~ | ✅ **已完成**（6 个文件）      |
-| **后端 websocket/**     | P0     | 约 3 个文件（manager.py, handlers.py, heartbeat.py） |
-| **后端 utils/**         | P0     | 约 4 个工具文件（file_lock.py, file_utils.py, response.py, validators.py） |
+| 待完成项                  | 优先级 | 工作量评估 |
+| ----------------------- | ------ | --------- |
+| ~~后端 websocket/~~     | ~~P0~~ | ✅ **已完成**（3 个文件：manager.py, handlers.py, heartbeat.py） |
+| ~~后端 private_chat CRUD~~ | ~~P0~~ | ✅ **已完成**（crud + schema 均补全） |
+| **后端 utils/**         | P0     | 约 4 个文件（file_lock.py, file_utils.py, response.py, validators.py） |
 | **后端 tests/**         | P1     | 单元测试                   |
 | **Web 前端完整开发**      | P0     | 所有 Vue 组件、页面、路由、stores |
 | **手机端完整开发**        | P0     | 所有 uni-app 页面、组件      |
@@ -89,15 +103,15 @@
 
 ---
 
-## 七、开发优先级建议
+## 八、开发优先级建议
 
-按照任务书第 15 节的里程碑规划：
+按任务书第 15 节里程碑规划：
 
-1. **第一阶段**（后端 infrastructure）→ ✅ 已完成
-2. **第二阶段**（WebSocket + 前端 Web 核心界面）→ 🔴 **需补全 websocket/utils 层 + 前端开发**
-3. **第三阶段**（私聊 + 文件传输前端）→ 前端开发
+1. **第一阶段**（后端 infrastructure）→ ✅ **已完成**（含 Models/API/CRUD/Services/WebSocket）
+2. **第二阶段**（WebSocket + 前端 Web 核心界面）→ ✅ **WebSocket 已补全，🔥 需前端开发**
+3. **第三阶段**（私聊 + 文件传输前端）→ 待前端开发
 4. **第四阶段**（增强功能 + 测试）→ 测试 + 手机端开发
 
 ---
 
-**总结**：后端 API 路由 + 数据库 + CRUD + Schemas + **Services 层（6 个文件 ✅）** 已全部完成。剩余待补全：websocket/ 目录、utils/ 目录。Web 前端和手机端仅搭建了空壳目录，没有任何代码。下一步建议 **补全后端 websocket 和 utils 层**，然后 **从 Web 前端登录/注册页面开始逐步开发前端**。
+**总结**：后端核心模块已全部补全（API + DB + CRUD + Schemas + Services + Models + **WebSocket**）。剩余待补全：utils/ 目录。Web 前端和手机端仍仅有空壳目录。下一步建议 **从 Web 前端登录/注册页面开始逐步开发前端**。

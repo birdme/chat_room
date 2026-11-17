@@ -2033,8 +2033,8 @@ uni.onSocketClose(() => {
 | `app/models/chat_room.py` | `app/models/room.py` | 文件名简化 |
 | `app/models/application.py` | -- | 未实现入群申请模型 |
 | `app/models/message.py` (含消息索引) | `app/models/message.py` (仅为 Message 模型 + MessageStatus 枚举) | 实际未实现消息索引表，消息直接存库 |
-| `app/websocket/` 目录 | `app/api/websocket.py` + `app/core/websocket_manager.py` | 合并到 api 和 core |
-| `app/services/` (含多个服务) | `app/services/auth_service.py`, `room_service.py`, `message_service.py`, `file_service.py` | 部分实现，缺少 `user_service`, `private_service`, `search_service`, `cleanup_service`, `export_service` |
+| `app/websocket/` 目录 (独立模块) | `app/websocket/manager.py` + `handlers.py` + `heartbeat.py` + `app/api/ws.py`(薄层) + `app/core/websocket_manager.py` (兼容转发) | ✅ 已重构为独立目录 |
+| `app/services/` (含多个服务) | `app/services/auth_service.py`, `room_service.py`, `message_service.py`, `file_service.py`, `admin_service.py` | 5 个服务文件（+ `__init__.py`），缺少 `search_service`, `cleanup_service` |
 | `app/utils/` 目录 | -- | 未实现独立的 utils 目录，工具函数分散在各模块中 |
 | `data/messages/` 消息文件存储 | -- | 实际消息存储在数据库而非文件系统 |
 | `tests/` 目录 | 仅有 `test_api_final.py` | 无独立 tests 目录 |
@@ -2047,8 +2047,12 @@ uni.onSocketClose(() => {
 | **auth** | `app/api/auth.py` | POST `/register`, POST `/login`, GET `/me`, PUT `/me` |
 | **room** | `app/api/room.py` | CRUD + POST `/join`, POST `/leave` |
 | **message** | `app/api/message.py` | POST `/rooms/{room_id}/messages`, GET 列表, DELETE `/messages/{id}` |
+| **private** | `app/api/private.py` | GET `/private/{target_user_id}`, GET `/private/{target_user_id}/messages`, GET `/private/{target_user_id}/export` |
+| **file** | `app/api/file.py` | POST `/upload`, GET `/files/{file_id}` |
+| **search** | `app/api/search.py` | GET `/search/messages`, GET `/search/rooms`, GET `/search/users` |
+| **cleanup** | `app/api/cleanup.py` | POST `/cleanup/rooms`, POST `/cleanup/private`, GET `/cleanup/status` |
 | **admin** | `app/api/admin.py` | GET 用户列表, PUT 管理用户, DELETE 聊天室, GET 统计 |
-| **WebSocket** | `app/api/websocket.py` | WS `/ws/{room_id}`, WS `/ws/online/{room_id}` |
+| **WebSocket** | `app/api/ws.py` → `app/websocket/handlers.py` | WS `/ws?token={token}` (统一入口, 认证后按消息类型分发) |
 | **health** | `app/__init__.py` | GET `/api/health` |
 
 ### 17.4 核心模块分析
@@ -2095,6 +2099,7 @@ uni.onSocketClose(() => {
 | email_codes | — | 未实现 |
 | user_blocks | — | 未实现 |
 | — | ✅ Attachment (id, message_id, filename, original_filename, file_size, file_type, file_url, created_at) | 文档未定义，实际有 |
+| — | ✅ PrivateChat (id, user1_id, user2_id, created_at, updated_at) | 新增私聊会话模型 |
 | — | ✅ MessageStatus 枚举 (active, recalled, deleted) | 文档未定义 |
 | — | ✅ User 模型含 role (user/admin), is_muted, is_banned | 管理员体系 |
 
@@ -2102,21 +2107,41 @@ uni.onSocketClose(() => {
 
 | 任务 | 状态 | 说明 |
 |------|------|------|
+| ~~私聊模块~~ | ✅ **已完成** | 含 `api/private.py`(3路由) + `crud/private_chat.py`(6函数) + `schemas/private_chat.py`(3 schema) |
+| ~~WebSocket 独立模块~~ | ✅ **已完成** | `app/websocket/` 目录 (manager/handlers/heartbeat)，api/ws.py 精简为认证薄层 |
+| ~~Service 层补齐~~ | ✅ **已完成** | 5 个 service 文件 + admin_service.py + __init__.py |
+| ~~消息搜索~~ | ✅ **已完成** | `app/api/search.py` 实现 |
+| ~~消息清理~~ | ✅ **已完成** | `app/api/cleanup.py` 实现 |
 | Register 500 错误 | 🔴 待修复 | `create_user()` 缺少 `email` 参数传递，或数据库 Schema 未重建 |
 | Login 支持邮箱 | 🔴 待实现 | `authenticate_user()` 仍只按 username 查 |
 | 邮箱验证码登录 | 🔴 未实现 | 设计文档有但代码未实现 |
 | 入群申请/审批 | 🔴 未实现 | 设计文档有但代码未实现 |
 | 消息撤回功能 | 🔴 未实现 | 仅有删除，无撤回 |
-| 私聊模块 | 🔴 未实现 | 设计文档有但代码未实现 |
-| 清理机制 | 🔴 未实现 | 设计文档有但代码未实现 |
-| 消息搜索 | 🔴 未实现 | 设计文档有但代码未实现 |
+| **后端 utils/ 目录** | 🔴 未创建 | file_lock.py, file_utils.py, response.py, validators.py |
 | 测试用例补充 | ⚠️ 待补充 | 邮箱登录测试、WebSocket 测试等 |
+| Web 前端 | 🔴 未开始 | 所有 Vue 组件、页面 |
+| 手机端 | 🔴 未开始 | 所有 uni-app 页面 |
 
-### 17.8 WebSocket 实时通信
+### 17.8 WebSocket 实时通信（当前架构）
 
-- **ConnectionManager** (`core/websocket_manager.py`)：管理 WebSocket 连接，支持按房间广播、私信、在线人数查询
-- **ws/{room_id}**：接收 JSON 消息（含 `msg_type`、`content`、`reply_to`），存库后广播到整个房间
-- **ws/online/{room_id}**：仅用于维护在线列表（心跳式连接）
+- **统一入口**：WS `/ws?token={token}`（`app/api/ws.py`）
+- **认证层**：API 层校验 JWT Token，通过后注入用户身份
+- **消息分发**：`app/websocket/handlers.py` 根据 `type` 字段分发：
+  - `room_message` → 房间消息（存库 + 广播）
+  - `private_message` → 私聊消息（存库 + 推送给对方）
+  - `ping` → 心跳回复 `pong`
+- **心跳管理**：`app/websocket/heartbeat.py` HeartbeatMonitor 自动追踪最后活跃时间，超时清理
+- **ConnectionManager**：保留在 `core/websocket_manager.py`，通过 `app/websocket/manager.py` 兼容导出
+
+#### 数据流
+
+```
+客户端 -> WS /ws?token=xxx -> api/ws.py（验证JWT）
+  -> handle_message(ws, data, user_id, db)
+    -> type == 'room_message'     -> 存 Message 表 + 广播到房间
+    -> type == 'private_message'  -> 存 Message 表 + 推送给对方
+    -> type == 'ping'             -> 回复 pong
+```
 
 ### 17.9 项目亮点
 
