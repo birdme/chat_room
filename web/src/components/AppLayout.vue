@@ -21,10 +21,6 @@
           <el-icon><ChatDotSquare /></el-icon>
           <template #title>频道列表</template>
         </el-menu-item>
-        <el-menu-item index="/friends">
-          <el-icon><User /></el-icon>
-          <template #title>好友列表</template>
-        </el-menu-item>
         <el-menu-item index="/settings">
           <el-icon><Setting /></el-icon>
           <template #title>系统设置</template>
@@ -40,7 +36,7 @@
 <script setup>
 import { ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { Expand, Fold, ChatDotSquare, User, Setting } from '@element-plus/icons-vue'
+import { Expand, Fold, ChatDotSquare, Setting } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const collapsed = ref(false)

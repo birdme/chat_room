@@ -32,11 +32,6 @@ const routes = [
         props: true
       },
       {
-        path: 'friends',
-        name: 'Friends',
-        component: () => import('@/views/Friends.vue')
-      },
-      {
         path: 'settings',
         name: 'Settings',
         component: () => import('@/views/Settings.vue')
