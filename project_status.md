@@ -1,7 +1,7 @@
 # 📋 项目整体状态总结报告
 
 > 生成日期：2026-11-17
-> 最近更新：WebSocket 模块（manager / handlers / heartbeat）完成，CRUD、Schemas、文档同步更新
+> 最近更新：Utils 工具模块补全完成（file_utils.py, validators.py, __init__.py 导出），project_status 同步更新
 
 ---
 
@@ -39,7 +39,7 @@
 | Schemas       | ✅ **已补全** | user, room, message, **private_chat（新建，含创建/响应/列表schema）**  |
 | Services      | ✅ 已完成   | auth_service, room_service, message_service, file_service, admin_service |
 | **WebSocket** | ✅ **已补全** | **独立 app/websocket/ 目录（3个文件）：**<br>**manager.py** — 暴露单例 ConnectionManager<br>**handlers.py** — 消息分发（房间/私聊/心跳），db_session 注入<br>**heartbeat.py** — HeartbeatMonitor 自动追踪+超时清理<br>**api/ws.py** — 精简为令牌认证 + 路由到 handlers |
-| Utils         | ❌ 未创建   | 任务书要求 utils/ 目录（file_lock.py, file_utils.py, response.py, validators.py） |
+| Utils         | ✅ 已补全   | 4 个文件（file_lock.py, file_utils.py, response.py, validators.py）全部实现 |
 | Tests         | ❌ 不存在   | 后端测试目录和代码均未创建                                                     |
 
 ---
@@ -95,7 +95,7 @@
 | ----------------------- | ------ | --------- |
 | ~~后端 websocket/~~     | ~~P0~~ | ✅ **已完成**（3 个文件：manager.py, handlers.py, heartbeat.py） |
 | ~~后端 private_chat CRUD~~ | ~~P0~~ | ✅ **已完成**（crud + schema 均补全） |
-| **后端 utils/**         | P0     | 约 4 个文件（file_lock.py, file_utils.py, response.py, validators.py） |
+| ~~后端 utils/**~~         | ~~P0~~     | ✅ **已完成**（4 个文件：file_lock.py, file_utils.py, response.py, validators.py） |
 | **后端 tests/**         | P1     | 单元测试                   |
 | **Web 前端完整开发**      | P0     | 所有 Vue 组件、页面、路由、stores |
 | **手机端完整开发**        | P0     | 所有 uni-app 页面、组件      |
@@ -114,4 +114,4 @@
 
 ---
 
-**总结**：后端核心模块已全部补全（API + DB + CRUD + Schemas + Services + Models + **WebSocket**）。剩余待补全：utils/ 目录。Web 前端和手机端仍仅有空壳目录。下一步建议 **从 Web 前端登录/注册页面开始逐步开发前端**。
+**总结**：**后端核心模块已全部补全**（API + DB + CRUD + Schemas + Services + Models + WebSocket + **Utils**）。剩余待补全：Web 前端和手机端完整开发、后端测试。下一步建议 **从 Web 前端登录/注册页面开始逐步开发前端**。

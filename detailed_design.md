@@ -1,7 +1,7 @@
 # 内网聊天室系统详细设计说明书
 
 ## 文档信息
-- 版本：v1.5
+- 版本：v1.6
 - 日期：2026-11-04
 - 状态：初稿
 
@@ -2117,7 +2117,7 @@ uni.onSocketClose(() => {
 | 邮箱验证码登录 | 🔴 未实现 | 设计文档有但代码未实现 |
 | 入群申请/审批 | 🔴 未实现 | 设计文档有但代码未实现 |
 | 消息撤回功能 | 🔴 未实现 | 仅有删除，无撤回 |
-| **后端 utils/ 目录** | 🔴 未创建 | file_lock.py, file_utils.py, response.py, validators.py |
+| ~~后端 utils/ 目录~~ | ✅ **已补全** | 4 个文件全部实现（file_lock.py, file_utils.py, response.py, validators.py） |
 | 测试用例补充 | ⚠️ 待补充 | 邮箱登录测试、WebSocket 测试等 |
 | Web 前端 | 🔴 未开始 | 所有 Vue 组件、页面 |
 | 手机端 | 🔴 未开始 | 所有 uni-app 页面 |
