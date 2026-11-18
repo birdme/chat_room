@@ -20,6 +20,7 @@ class Message(Base):
     id = Column(Integer, primary_key=True, index=True)
     room_id = Column(Integer, ForeignKey("rooms.id"), index=True, nullable=True)
     private_chat_id = Column(Integer, ForeignKey("private_chats.id"), index=True, nullable=True)
+    read_users = Column(Text, default="[]", comment="JSON array of user IDs who have read this message")
     sender_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     msg_type = Column(String(20), default=MessageType.TEXT)
     content = Column(Text, default="")

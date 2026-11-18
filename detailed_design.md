@@ -1,4 +1,4 @@
-# 内网聊天室系统详细设计说明书
+﻿# 内网聊天室系统详细设计说明书
 
 ## 文档信息
 - 版本：v1.6
@@ -99,75 +99,124 @@
 | chat_rooms | 聊天室表 |
 | chat_room_members | 聊天室成员表 |
 | chat_room_applications | 聊天室申请表 |
+| user_blocks | 用户黑名单表 |
+| active_sessions | 实时在线会话视图 |
+| message_read_status | 未读消息状态表 |
 
-> **说明**：所有聊天消息均使用文件存储，不存数据库。数据库仅存储用户、会话等基础数据。
+> **说明**：所有聊天消息均使用文件存储，不存数据库。数据库仅存储用户、会话、黑名单、未读状态等辅助数据。
 
 ### 3.2 详细表结构
 
 #### 3.2.1 users - 用户表
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
-| id | INTEGER | PRIMARY KEY | 用户ID |
-| email | TEXT | UNIQUE NOT NULL | 邮箱 |
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 用户ID |
+| email | TEXT | UNIQUE NOT NULL | 邮箱，用于注册和登录 |
 | password_hash | TEXT | NOT NULL | 密码哈希 |
-| username | TEXT | | 用户名 |
-| created_at | DATETIME | NOT NULL | 创建时间 |
-| updated_at | DATETIME | NOT NULL | 更新时间 |
+| username | TEXT | UNIQUE NOT NULL | 用户名，登录后可设置 |
+| status | TEXT | NOT NULL DEFAULT 'offline' | 在线状态（online/offline） |
+| avatar_color | TEXT | DEFAULT 'blue' | 头像颜色 |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 更新时间 |
+
+**关联关系**：
+- 一对多 → messages（sender_id）
+- 一对多 → login_sessions（user_id）
+- 多对多 → rooms（通过 room_members 中间表）
+- 一对多 → room_applications（user_id）
+- 一对多 → private_chats（user_id, target_user_id）
+- 一对多 → email_codes（user_id）
 
 #### 3.2.2 login_sessions - 登录会话表
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
-| id | INTEGER | PRIMARY KEY | 会话ID |
-| user_id | INTEGER | NOT NULL, FK | 用户ID |
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 会话ID |
+| user_id | INTEGER | NOT NULL, FK = users.id | 用户ID |
 | token | TEXT | UNIQUE NOT NULL | Token |
 | user_agent | TEXT | | 终端类型（如 Chrome / 微信内置浏览器） |
 | ip_address | TEXT | | 客户端IP地址 |
 | client_name | TEXT | | 客户端自定义名称（如"我的办公PC"），可选 |
-| created_at | DATETIME | NOT NULL | 创建时间 |
+| avatar_color | TEXT | DEFAULT blue | 会话头像颜色 |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 创建时间 |
 | expires_at | DATETIME | NOT NULL | 过期时间 |
+
+**说明**：
+- 同一用户可在多个终端同时在线，每个会话显示为独立的一行
+- 通过 user_agent 可判断终端类型（pc/mobile）
+- 私聊时按 login_session_id 投递，确保消息推送到对应的终端会话
 
 #### 3.2.3 chat_rooms - 聊天室表
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
-| id | INTEGER | PRIMARY KEY | 聊天室ID |
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 聊天室ID |
 | name | TEXT | NOT NULL | 聊天室名称 |
-| creator_id | INTEGER | NOT NULL, FK | 创始人ID |
-| created_at | DATETIME | NOT NULL | 创建时间 |
-| updated_at | DATETIME | NOT NULL | 更新时间 |
+| description | TEXT | | 聊天室描述 |
+| avatar | TEXT | | 聊天室头像URL |
+| creator_id | INTEGER | NOT NULL, FK = users.id | 创始人ID |
+| max_members | INTEGER | DEFAULT 200 | 最大成员数 |
+| join_type | TEXT | DEFAULT invite | 加入方式: invite(邀请制)/approval(审批制)/open(开放加入) |
+| status | TEXT | DEFAULT active | 状态: active(活跃)/archived(归档)/dismissed(解散) |
+| last_message_at | DATETIME | | 最后一条消息的时间（列表排序用） |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 更新时间 |
+
+**说明**：
+- last_message_at 用于聊天室列表按最近活跃排序
+- 成员超出 max_members 后不可再加入
+- dismissed 状态的聊天室对所有成员只读
 
 #### 3.2.4 chat_room_members - 聊天室成员表
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
-| id | INTEGER | PRIMARY KEY | 成员ID |
-| room_id | INTEGER | NOT NULL, FK | 聊天室ID |
-| user_id | INTEGER | NOT NULL, FK | 用户ID |
-| role | TEXT | NOT NULL | 角色(founder/admin/member) |
-| joined_at | DATETIME | NOT NULL | 加入时间 |
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 成员ID |
+| room_id | INTEGER | NOT NULL, FK = chat_rooms.id | 聊天室ID |
+| user_id | INTEGER | NOT NULL, FK = users.id | 用户ID |
+| role | TEXT | NOT NULL DEFAULT member | 角色(founder/admin/member) |
+| joined_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 加入时间 |
+| invited_by | INTEGER | FK = users.id | 邀请人ID |
+| nickname | TEXT | | 群昵称 |
+| last_read_time | DATETIME | DEFAULT CURRENT_TIMESTAMP | 最后阅读时间，用于未读数计算 |
+
+**约束**：UNIQUE(room_id, user_id) — 同一用户在聊天室中只能有一条成员记录
+
+**说明**：
+- member 角色不能邀请其他人加入审批制的聊天室
+- last_read_time 用于计算消息未读数
 
 #### 3.2.5 chat_room_applications - 聊天室申请表
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
-| id | INTEGER | PRIMARY KEY | 申请ID |
-| room_id | INTEGER | NOT NULL, FK | 聊天室ID |
-| user_id | INTEGER | NOT NULL, FK | 申请人ID |
-| status | TEXT | NOT NULL | 状态(pending/approved/rejected) |
-| created_at | DATETIME | NOT NULL | 申请时间 |
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 申请ID |
+| room_id | INTEGER | NOT NULL, FK = chat_rooms.id | 聊天室ID |
+| user_id | INTEGER | NOT NULL, FK = users.id | 申请人ID |
+| status | TEXT | NOT NULL DEFAULT pending | 状态: pending(待审批)/approved(通过)/rejected(拒绝) |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 申请时间 |
 | processed_at | DATETIME | | 处理时间 |
+| handled_by | INTEGER | FK = users.id | 处理人ID |
+| reason | TEXT | | 申请理由或拒绝原因 |
+
+**约束**：UNIQUE(room_id, user_id) — 同一用户对同一聊天室只能有一条未完成的申请
+
+**说明**：
+- 只有 join_type = approval 的聊天室需要审批
+- pending 状态的申请允许用户自行撤销
+- 审批时系统检查是否已达 max_members 上限
 
 
 #### 3.2.6 user_blocks - 用户黑名单表
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
-| id | INTEGER | PRIMARY KEY | 记录ID |
-| blocker_id | INTEGER | NOT NULL, FK | 拉黑者用户ID |
-| blocked_id | INTEGER | NOT NULL, FK | 被拉黑用户ID |
-| created_at | DATETIME | NOT NULL | 拉黑时间 |
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 记录ID |
+| blocker_id | INTEGER | NOT NULL, FK = users.id | 拉黑者用户ID |
+| blocked_id | INTEGER | NOT NULL, FK = users.id | 被拉黑用户ID |
+| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 拉黑时间 |
+
+**约束**：UNIQUE(blocker_id, blocked_id) — 不允许重复拉黑
 
 **说明**：
-- (blocker_id, blocked_id) 联合唯一约束，防止重复拉黑
-- 拉黑后，blocker 将不再收到 blocked 的任何私聊消息
-- 拉黑不影响聊天室中的消息（双方仍在同一聊天室时，仍可看到对方消息）
-- 取消拉黑即删除对应记录
+- 黑名单是单向的：A 拉黑 B 后，B 不能给 A 发私聊
+- 拉黑后双方在聊天室中均可见对方消息
+- 解除拉黑即删除对应记录，恢复私聊能力
 
 #### 3.2.7 active_sessions - 实时在线会话视图
 | 字段名 | 类型 | 约束 | 说明 |
