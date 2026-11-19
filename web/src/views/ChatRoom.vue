@@ -8,8 +8,8 @@
     <div class="messages" ref="messagesRef">
       <div v-for="msg in messages" :key="msg.id" class="message-item" :class="{ 'self': msg.isSelf }">
         <div class="msg-meta">
-          <span class="msg-user">{{ msg.nickname || msg.username }}</span>
-          <span class="msg-time">{{ formatTime(msg.createdAt) }}</span>
+          <span class="msg-user">{{ msg.sender_nickname || msg.sender_name }}</span>
+          <span class="msg-time">{{ formatTime(msg.created_at) }}</span>
         </div>
         <div class="msg-content">{{ msg.content }}</div>
       </div>
@@ -202,3 +202,4 @@ watch(() => route.params.id, async (newId) => {
   flex: 1;
 }
 </style>
+

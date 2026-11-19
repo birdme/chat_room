@@ -9,7 +9,7 @@
       <el-table-column prop="id" label="ID" width="80" />
       <el-table-column prop="name" label="频道名称" min-width="150" />
       <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip />
-      <el-table-column prop="memberCount" label="成员数" width="100" align="center" />
+      <el-table-column prop="member_count" label="成员数" width="100" align="center" />
       <el-table-column label="操作" width="160" align="center">
         <template #default="{ row }">
           <el-button size="small" type="primary" @click="enterChannel(row)">进入</el-button>
@@ -126,3 +126,4 @@ onMounted(fetchChannels)
   color: #303133;
 }
 </style>
+

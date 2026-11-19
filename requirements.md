@@ -212,7 +212,14 @@
 - POST /api/rooms/{room_id}/join - 加入聊天室
 - POST /api/rooms/{room_id}/leave - 退出聊天室
 
-### 6.4 文件接口
+### 6.5 入群申请接口
+- POST /api/rooms/{room_id}/applications - 发送入群申请
+- GET /api/rooms/{room_id}/applications - 获取入群申请列表（管理员）
+- PUT /api/rooms/{room_id}/applications/{app_id} - 审核入群申请（批准/拒绝）
+- GET /api/applications/mine - 获取我的入群申请列表
+- GET /api/rooms/{room_id}/applications/pending-count - 获取待审核申请数量
+
+### 6.6 文件接口
 - POST /api/rooms/{room_id}/files - 上传文件
 - GET /api/files/{file_id} - 下载文件
 
@@ -224,6 +231,8 @@
 |------|------|----------|
 | v1.0 | 2026-11-04 | 初始版本 |
 | v1.1 | 2026-11-06 | 更新 Python 版本支持范围 |
+| v1.2 | 2026-11-18 | 补充入群申请（Join Request）功能需求 |
+
 
 
 

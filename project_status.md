@@ -115,3 +115,17 @@
 ---
 
 **总结**：**后端核心模块已全部补全**（API + DB + CRUD + Schemas + Services + Models + WebSocket + **Utils**）。剩余待补全：Web 前端和手机端完整开发、后端测试。下一步建议 **从 Web 前端登录/注册页面开始逐步开发前端**。
+
+---
+
+## 九、修复记录
+
+### 2026-11-19 — 前端消息 API 对齐
+
+**问题**：
+- `web\src\api\message.js` 中 `list()` 的 URL 是 `/messages/room/`（缺少 roomId 参数），`delete()` 的 URL 是 `/messages/`（缺少 messageId 参数），导致请求 404
+- `web\src\stores\chat.js:3` 仍 import `@/utils/axios`（baseURL 写死 `http://localhost:8765` 指向旧的 DeepSeek 桥接），导致消息接口发向错误地址；同时 `fetchMessages` 逻辑依赖 `channelName` 而非 `roomId`，与后端路由不匹配
+
+**修复**：
+- `message.js`：`list(roomId)` 改为 `` request.get(`/messages/room/${roomId}`) ``；`delete(messageId)` 改为 `` request.delete(`/messages/${messageId}`) ``
+- `chat.js`：将 import 替换为 `@/api/request` 和 `@/api/message` 中的 `messageApi`；`fetchMessages` 改为接收 `roomId` 参数并调用 `messageApi.list(roomId)`；`messages` 的 key 从 `channelName` 改为 `roomId`

@@ -1,7 +1,7 @@
-﻿# 内网聊天室系统详细设计说明书
+# 内网聊天室系统详细设计说明书
 
 ## 文档信息
-- 版本：v1.6
+- 版本：v1.7
 - 日期：2026-11-04
 - 状态：初稿
 
@@ -446,12 +446,25 @@ def write_message(file_path, message, max_retries=3, retry_interval=0.1):
 - 请求体: { action } (approve/reject)
 - 响应: { message }
 
-#### 5.2.5 获取成员列表
+#### 5.2.5 获取我的入群申请
+- URL: GET /api/applications/mine
+- 请求头: Authorization: Bearer {token}
+- 参数: status? (pending/approved/rejected)
+- 响应: { total, applications: [...] }
+- 说明: 查看当前用户发送的所有入群申请，支持按状态过滤
+
+#### 5.2.6 获取房间待审核申请数量
+- URL: GET /api/rooms/{room_id}/applications/pending-count
+- 请求头: Authorization: Bearer {token}
+- 响应: { room_id, pending_count }
+- 说明: 房间主人或管理员查看该房间的待审核申请数量
+
+#### 5.2.7 获取成员列表
 - URL: GET /api/rooms/{room_id}/members
 - 请求头: Authorization: Bearer {token}
 - 响应: { members: [...] }
 
-#### 5.2.6 获取聊天室历史消息
+#### 5.2.8 获取聊天室历史消息
 - URL: GET /api/rooms/{room_id}/messages
 - 请求头: Authorization: Bearer {token}
 - 参数（三选一，互斥）:
@@ -462,7 +475,7 @@ def write_message(file_path, message, max_retries=3, retry_interval=0.1):
 - 响应: { messages: [...] }
 - 说明: 前端UI默认展示2天。支持按天数或精确时间范围查询保留期内的历史记录。
 
-#### 5.2.7 导出聊天室聊天记录
+#### 5.2.9 导出聊天室聊天记录
 - URL: GET /api/rooms/{room_id}/export
 - 请求头: Authorization: Bearer {token}
 - 响应: 文件下载（.txt格式）
@@ -2127,7 +2140,7 @@ uni.onSocketClose(() => {
 | **WS /ws?token={token}** 统一连接 | **WS /ws/{room_id}** 带 token query | 路由设计不同，实际为按房间分路径 |
 | **在线用户列表 API** | 通过 WebSocket `/ws/online/{room_id}` 实现 | 非 REST API，走 WebSocket |
 | **邮箱验证码登录** | 未实现 | 设计有但未实现 |
-| **入群申请/审批** | 未实现 | 设计有但未实现 |
+| **入群申请/审批** | 已实现 | models/application.py + crud/application.py + services/application_service.py + api/application.py |
 | **清理机制**（APScheduler） | 未实现 | 设计有但未实现 |
 | **消息搜索** | 未实现 | 设计有但未实现 |
 | **消息撤回/删除** | 仅 DELETE 消息 | 缺少撤回功能 |
@@ -2164,7 +2177,7 @@ uni.onSocketClose(() => {
 | Register 500 错误 | 🔴 待修复 | `create_user()` 缺少 `email` 参数传递，或数据库 Schema 未重建 |
 | Login 支持邮箱 | 🔴 待实现 | `authenticate_user()` 仍只按 username 查 |
 | 邮箱验证码登录 | 🔴 未实现 | 设计文档有但代码未实现 |
-| 入群申请/审批 | 🔴 未实现 | 设计文档有但代码未实现 |
+| ~~入群申请/审批~~ | ✅ **已完成** | models/application.py + crud/application.py + services/application_service.py + api/application.py，含 WebSocket 实时通知 |
 | 消息撤回功能 | 🔴 未实现 | 仅有删除，无撤回 |
 | ~~后端 utils/ 目录~~ | ✅ **已补全** | 4 个文件全部实现（file_lock.py, file_utils.py, response.py, validators.py） |
 | 测试用例补充 | ⚠️ 待补充 | 邮箱登录测试、WebSocket 测试等 |
