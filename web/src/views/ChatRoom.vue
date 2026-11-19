@@ -3,12 +3,17 @@
     <div class="chat-header">
       <el-button :icon="ArrowLeft" size="small" @click="goBack">返回</el-button>
       <h3>{{ channelName }}</h3>
+      <el-tag v-if="wsConnected" type="success" size="small" effect="dark">实时</el-tag>
+      <el-tag v-else type="danger" size="small" effect="dark">离线</el-tag>
+      <el-tag v-if="onlineCount !== null" type="info" size="small" effect="plain">
+        {{ onlineCount }} 人在线
+      </el-tag>
     </div>
 
     <div class="messages" ref="messagesRef">
-      <div v-for="msg in messages" :key="msg.id" class="message-item" :class="{ 'self': msg.isSelf }">
+      <div v-for="msg in messages" :key="msg.id" class="message-item" :class="{ self: msg.isSelf }">
         <div class="msg-meta">
-          <span class="msg-user">{{ msg.sender_nickname || msg.sender_name }}</span>
+          <span class="msg-user">{{ msg.sender_name || msg.sender_nickname }}</span>
           <span class="msg-time">{{ formatTime(msg.created_at) }}</span>
         </div>
         <div class="msg-content">{{ msg.content }}</div>
@@ -32,33 +37,38 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { ArrowLeft } from '@element-plus/icons-vue'
-import { useUserStore } from '@/stores/user'
-import { channelApi } from '@/api/channel'
-import { messageApi } from '@/api/message'
+import { ref, onMounted, onUnmounted, nextTick, watch } from "vue"
+import { useRoute, useRouter } from "vue-router"
+import { ElMessage } from "element-plus"
+import { ArrowLeft } from "@element-plus/icons-vue"
+import { useUserStore } from "@/stores/user"
+import { channelApi } from "@/api/channel"
+import { messageApi } from "@/api/message"
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 
-const channelId = Number(route.params.id)
-const channelName = ref('')
+const channelId = ref(Number(route.params.id))
+const channelName = ref("")
 const messages = ref([])
-const inputText = ref('')
+const inputText = ref("")
 const messagesRef = ref(null)
+const wsConnected = ref(false)
+const onlineCount = ref(null)
 
-let pollTimer = null
+let ws = null
+let heartbeatTimer = null
+
+// ---- 工具函数 ----
 
 const formatTime = (ts) => {
-  if (!ts) return ''
+  if (!ts) return ""
   const d = new Date(ts)
-  return d.toLocaleString('zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
+  return d.toLocaleString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
   })
 }
 
@@ -68,69 +78,203 @@ const scrollToBottom = async () => {
   if (el) el.scrollTop = el.scrollHeight
 }
 
-const fetchMessages = async () => {
+// ---- 加载历史消息（HTTP）----
+
+const fetchHistory = async (roomId) => {
   try {
-    const res = await messageApi.list(channelId)
+    const res = await messageApi.list(roomId)
     if (res.data) {
       const me = userStore.currentUser
       messages.value = res.data.map((m) => ({
         ...m,
-        isSelf: me && (m.username === me.username || m.userId === me.id)
+        isSelf: me && (m.sender_id === me.id || m.username === me.username),
       }))
       await scrollToBottom()
     }
   } catch {
-    // polling silently
+    // ignore
   }
 }
+
+// ---- WebSocket ----
+
+const getWebSocketUrl = (roomId) => {
+  const token = localStorage.getItem("token")
+  const proto = location.protocol === "https:" ? "wss:" : "ws:"
+  return `${proto}//${location.host}/ws/room/${roomId}?token=${token}`
+}
+
+const connectWebSocket = (roomId) => {
+  disconnectWebSocket()
+
+  const url = getWebSocketUrl(roomId)
+  ws = new WebSocket(url)
+
+  ws.onopen = () => {
+    wsConnected.value = true
+    startHeartbeat()
+  }
+
+  ws.onmessage = (event) => {
+    try {
+      const data = JSON.parse(event.data)
+      handleWsMessage(data)
+    } catch {
+      // ignore
+    }
+  }
+
+  ws.onclose = () => {
+    wsConnected.value = false
+    stopHeartbeat()
+    // 3 秒后自动重连
+    const current = channelId.value
+    if (current) {
+      setTimeout(() => connectWebSocket(current), 3000)
+    }
+  }
+
+  ws.onerror = () => {
+    wsConnected.value = false
+  }
+}
+
+const disconnectWebSocket = () => {
+  stopHeartbeat()
+  if (ws) {
+    ws.onclose = null
+    ws.close()
+    ws = null
+  }
+}
+
+const handleWsMessage = (data) => {
+  switch (data.type) {
+    case "connected":
+      onlineCount.value = data.online_count ?? null
+      break
+
+    case "new_message": {
+      const msg = data.message
+      if (msg) {
+        const me = userStore.currentUser
+        msg.isSelf = me && (msg.sender_id === me.id)
+        // 去重：避免 WebSocket 推送和 HTTP 加载重复
+        const exists = messages.value.some((m) => m.id === msg.id)
+        if (!exists) {
+          messages.value.push(msg)
+          scrollToBottom()
+        }
+      }
+      break
+    }
+
+    case "message_deleted":
+      messages.value = messages.value.filter((m) => m.id !== data.message_id)
+      break
+
+    case "message_edited": {
+      const target = messages.value.find((m) => m.id === data.message_id)
+      if (target) target.content = data.content
+      break
+    }
+
+    case "online_count":
+      onlineCount.value = data.count ?? null
+      break
+
+    case "pong":
+      // heartbeat response
+      break
+
+    case "error":
+      ElMessage.warning(data.message || "WebSocket 错误")
+      break
+
+    default:
+      break
+  }
+}
+
+// ---- 心跳 ----
+
+const startHeartbeat = () => {
+  stopHeartbeat()
+  heartbeatTimer = setInterval(() => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "ping" }))
+    }
+  }, 25000)
+}
+
+const stopHeartbeat = () => {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer)
+    heartbeatTimer = null
+  }
+}
+
+// ---- 发送消息（WebSocket）----
 
 const sendMessage = async () => {
   const text = inputText.value.trim()
   if (!text) return
-  try {
-    await messageApi.send(channelId, text)
-    inputText.value = ''
-    await fetchMessages()
-  } catch (err) {
-    ElMessage.error(err.message || '发送失败')
+
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(
+      JSON.stringify({
+        type: "new_message",
+        content: text,
+      })
+    )
+    inputText.value = ""
+  } else {
+    // WebSocket 未连接，降级为 HTTP 发送
+    try {
+      await messageApi.send(channelId.value, text)
+      inputText.value = ""
+    } catch (err) {
+      ElMessage.error(err.message || "发送失败")
+    }
   }
 }
+
+// ---- 生命周期 ----
 
 const goBack = () => {
-  router.push('/channels')
+  router.push("/channels")
 }
 
-const startPolling = () => {
-  stopPolling()
-  pollTimer = setInterval(fetchMessages, 3000)
-}
-
-const stopPolling = () => {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-}
-
-onMounted(async () => {
+const initRoom = async (roomId) => {
+  channelName.value = `频道 #${roomId}`
   try {
-    const res = await channelApi.getDetail(channelId)
-    channelName.value = res.data?.name || `频道 #${channelId}`
+    const res = await channelApi.getDetail(roomId)
+    if (res.data?.name) channelName.value = res.data.name
   } catch {
-    channelName.value = `频道 #${channelId}`
+    // keep default
   }
-  await fetchMessages()
-  startPolling()
+  await fetchHistory(roomId)
+  connectWebSocket(roomId)
+}
+
+onMounted(() => {
+  initRoom(channelId.value)
 })
 
-onUnmounted(stopPolling)
+onUnmounted(disconnectWebSocket)
 
-watch(() => route.params.id, async (newId) => {
-  if (newId) {
-    await fetchMessages()
-    startPolling()
+watch(
+  () => route.params.id,
+  (newId) => {
+    if (newId) {
+      disconnectWebSocket()
+      messages.value = []
+      const id = Number(newId)
+      channelId.value = id
+      initRoom(id)
+    }
   }
-})
+)
 </script>
 
 <style scoped>
@@ -182,7 +326,7 @@ watch(() => route.params.id, async (newId) => {
   padding: 8px 14px;
   border-radius: 8px;
   background: #fff;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
   font-size: 14px;
   line-height: 1.6;
   word-break: break-word;
@@ -202,4 +346,3 @@ watch(() => route.params.id, async (newId) => {
   flex: 1;
 }
 </style>
-

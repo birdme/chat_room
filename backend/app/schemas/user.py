@@ -1,6 +1,6 @@
 from typing import Optional, Any
 from datetime import datetime
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 
 class UserCreate(BaseModel):
@@ -35,19 +35,18 @@ class UserResponse(BaseModel):
     nickname: str
     email: Optional[str] = None
     avatar: Optional[str] = None
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
 
-    class Config:
-        from_attributes = True
+    model_config = {"from_attributes": True}
 
-    @model_validator(mode='before')
     @classmethod
-    def convert_datetimes(cls, data: Any) -> Any:
-        if hasattr(data, '__dict__') or not isinstance(data, dict):
-            # from_attributes 模式：从 ORM 对豬换
-            return data
-        return data
+    def model_validate(cls, obj: Any) -> "UserResponse":
+        if hasattr(obj, "created_at") and isinstance(obj.created_at, datetime):
+            obj.created_at = obj.created_at.isoformat()
+        if hasattr(obj, "updated_at") and isinstance(obj.updated_at, datetime):
+            obj.updated_at = obj.updated_at.isoformat()
+        return super().model_validate(obj)
 
 
 class TokenResponse(BaseModel):
