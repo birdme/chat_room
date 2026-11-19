@@ -104,8 +104,9 @@ const handleRegister = async () => {
       nickname: form.nickname || undefined
     })
     if (res) {
-      ElMessage.success('注册成功，请登录')
-      router.push('/login')
+      // 注册接口返回 TokenResponse，直接自动登录
+      ElMessage.success('注册成功')
+      router.push('/channels')
     }
   } catch (err) {
     ElMessage.error(err.message || '注册失败')

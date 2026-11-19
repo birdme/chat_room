@@ -4,31 +4,36 @@ import { authApi } from '@/api/auth'
 
 export const useUserStore = defineStore('user', () => {
   const token = ref(localStorage.getItem('token') || '')
-  const currentUser = ref(JSON.parse(localStorage.getItem('currentUser') || 'null'))
+  const current_user = ref(JSON.parse(localStorage.getItem('currentUser') || 'null'))
 
-  const isLoggedIn = computed(() => !!token.value)
+  const is_logged_in = computed(() => !!token.value)
 
   async function login(username, password) {
     const res = await authApi.login({ username, password })
-    const data = res.data
-    token.value = data.token
-    currentUser.value = data.user
-    localStorage.setItem('token', data.token)
+    const data = res
+    token.value = data.access_token
+    current_user.value = data.user
+    localStorage.setItem('token', data.access_token)
     localStorage.setItem('currentUser', JSON.stringify(data.user))
     return true
   }
 
   async function register(params) {
     const res = await authApi.register(params)
-    return res
+    const data = res
+    token.value = data.access_token
+    current_user.value = data.user
+    localStorage.setItem('token', data.access_token)
+    localStorage.setItem('currentUser', JSON.stringify(data.user))
+    return true
   }
 
   function logout() {
     token.value = ''
-    currentUser.value = null
+    current_user.value = null
     localStorage.removeItem('token')
     localStorage.removeItem('currentUser')
   }
 
-  return { token, currentUser, isLoggedIn, login, register, logout }
+  return { token, current_user, is_logged_in, login, register, logout }
 })
