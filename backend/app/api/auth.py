@@ -2,6 +2,7 @@
 认证 API 路由
 """
 from fastapi import APIRouter, Depends, HTTPException, status
+
 from sqlalchemy.orm import Session
 from datetime import timedelta
 
@@ -16,7 +17,6 @@ from app.core.config import settings
 from app.models.user import User
 
 router = APIRouter(prefix="/api/auth", tags=["认证"])
-
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 def register(data: UserCreate, db: Session = Depends(get_db)):
@@ -35,7 +35,6 @@ def register(data: UserCreate, db: Session = Depends(get_db)):
         user=UserResponse.model_validate(user),
     )
 
-
 @router.post("/login", response_model=TokenResponse)
 def login(data: UserLogin, db: Session = Depends(get_db)):
     user = authenticate_user(db, username=data.username, email=data.email or None, password=data.password)
@@ -52,14 +51,14 @@ def login(data: UserLogin, db: Session = Depends(get_db)):
         user=UserResponse.model_validate(user),
     )
 
-
 @router.get("/me", response_model=UserResponse)
 def get_me(current_user: User = Depends(get_current_active_user)):
     return UserResponse.model_validate(current_user)
-
 
 @router.put("/me", response_model=UserResponse)
 def update_me(data: UserUpdate, db: Session = Depends(get_db),
               current_user: User = Depends(get_current_active_user)):
     updated = update_user(db, current_user.id, **data.model_dump(exclude_unset=True))
     return UserResponse.model_validate(updated)
+
+
