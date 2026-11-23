@@ -13,6 +13,7 @@ from app.crud import (
 from app.models.room import Room
 from app.models.user import User
 from app.schemas.room import RoomCreate, RoomUpdate, RoomResponse, RoomMemberResponse
+from app.core.config import settings
 
 
 class RoomServiceError(Exception):
@@ -31,7 +32,7 @@ class RoomService:
             raise RoomServiceError("无权创建聊天室", "ROOM_001")
         room = create_room(db, name=data.name, description=data.description or "",
                            owner_id=owner.id, type=data.type or "group",
-                           max_members=data.max_members or 200)
+                           max_members=data.max_members or settings.DEFAULT_MAX_MEMBERS)
         return RoomService._to_response(db, room)
 
     @staticmethod

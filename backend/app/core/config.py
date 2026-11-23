@@ -35,4 +35,7 @@ class Settings(BaseSettings):
     RATE_LIMIT_DEFAULT: str = "60/minute"      # 默认接口速率
     RATE_LIMIT_AUTH: str = "10/minute"         # 认证接口速率
 
+    # 房间配置
+    DEFAULT_MAX_MEMBERS: int = 200
+
 settings = Settings()

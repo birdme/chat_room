@@ -6,6 +6,7 @@ from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 
 from app.database import Base
+from app.core.config import settings
 
 
 room_members = Table(
@@ -25,11 +26,11 @@ class Room(Base):
     description = Column(Text, default="")
     type = Column(String(20), default="group")
     owner_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    max_members = Column(Integer, default=200)
+    max_members = Column(Integer, default=settings.DEFAULT_MAX_MEMBERS)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     owner = relationship("User", foreign_keys=[owner_id])
-    members = relationship("User", secondary=room_members, back_populates="rooms")
+    members = relationship("User", secondary=room_members, back_populates="rooms", lazy="dynamic")
     messages = relationship("Message", back_populates="room", lazy="dynamic")

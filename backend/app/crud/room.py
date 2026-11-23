@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.models.room import Room, room_members
 from app.models.user import User
+from app.core.config import settings
 
 
 def get_room(db: Session, room_id: int) -> Optional[Room]:
@@ -17,7 +18,8 @@ def get_rooms(db: Session, skip: int = 0, limit: int = 50) -> List[Room]:
 
 
 def create_room(db: Session, name: str, description: str,
-                owner_id: int, type: str = "group", max_members: int = 200) -> Room:
+                owner_id: int, type: str = "group",
+                max_members: int = settings.DEFAULT_MAX_MEMBERS) -> Room:
     room = Room(
         name=name,
         description=description,
@@ -79,14 +81,14 @@ def get_room_members(db: Session, room_id: int) -> List[User]:
     room = get_room(db, room_id)
     if not room:
         return []
-    return room.members
+    return room.members.all()
 
 
 def get_user_rooms(db: Session, user_id: int) -> List[Room]:
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         return []
-    return user.rooms
+    return user.rooms.all()
 
 
 def is_room_member(db: Session, room_id: int, user_id: int) -> bool:
