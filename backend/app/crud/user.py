@@ -22,8 +22,26 @@ def get_user_by_email(db: Session, email: str) -> Optional[User]:
     return db.query(User).filter(User.email == email).first()
 
 
-def get_users(db: Session, skip: int = 0, limit: int = 100) -> List[User]:
-    return db.query(User).offset(skip).limit(limit).all()
+def get_users(db: Session, skip: int = 0, limit: int = 100,
+              keyword: str = "") -> List[User]:
+    query = db.query(User)
+    if keyword:
+        like = f"%{keyword}%"
+        query = query.filter(
+            User.username.like(like) | User.nickname.like(like)
+        )
+    return query.offset(skip).limit(limit).all()
+
+
+def count_users(db: Session, keyword: str = "") -> int:
+    """统计符合条件的用户总数"""
+    query = db.query(User)
+    if keyword:
+        like = f"%{keyword}%"
+        query = query.filter(
+            User.username.like(like) | User.nickname.like(like)
+        )
+    return query.count()
 
 
 def create_user(db: Session, username: str, password: str, nickname: str,

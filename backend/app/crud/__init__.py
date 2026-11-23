@@ -1,5 +1,5 @@
 from app.crud.user import (
-    get_user, get_user_by_username, get_user_by_email, get_users,
+    get_user, get_user_by_username, get_user_by_email, get_users, count_users,
     create_user, update_user, update_last_login, authenticate_user
 )
 from app.crud.room import (
@@ -18,7 +18,7 @@ from app.crud.private_chat import (
 )
 
 __all__ = [
-    "get_user", "get_user_by_username", "get_user_by_email", "get_users",
+    "get_user", "get_user_by_username", "get_user_by_email", "get_users", "count_users",
     "create_user", "update_user", "update_last_login", "authenticate_user",
     "get_room", "get_rooms", "create_room", "update_room",
     "add_member_to_room", "remove_member_from_room",

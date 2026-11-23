@@ -2,11 +2,12 @@
 管理员服务层
 """
 from typing import Optional, List, Tuple
+from datetime import datetime, timezone, timedelta
 from sqlalchemy.orm import Session
 
 from app.crud import (
     get_user, get_users, get_rooms, get_room, update_user, update_room,
-    get_room_members, remove_member_from_room, is_room_member,
+    get_room_members, remove_member_from_room, is_room_member, count_users,
 )
 from app.models.user import User
 from app.models.room import Room
@@ -35,11 +36,8 @@ class AdminService:
     def list_users(db: Session, admin: User, skip: int = 0,
                    limit: int = 100, keyword: str = "") -> Tuple[List[UserResponse], int]:
         AdminService._ensure_admin(admin)
-        users = get_users(db, skip=skip, limit=limit)
-        if keyword:
-            users = [u for u in users if keyword.lower() in u.username.lower()
-                     or keyword.lower() in u.nickname.lower()]
-        total = len(users)
+        users = get_users(db, skip=skip, limit=limit, keyword=keyword)
+        total = count_users(db, keyword=keyword)
         return [UserResponse.model_validate(u) for u in users], total
 
     @staticmethod
@@ -150,8 +148,12 @@ class AdminService:
         total_users = len(get_users(db))
         total_rooms = len(get_rooms(db))
         total_messages = db.query(Message).count()
+        today_start = datetime.now(timezone.utc).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
         active_users_today = db.query(User).filter(
-            User.last_login.isnot(None)
+            User.last_login.isnot(None),
+            User.last_login >= today_start,
         ).count()
 
         return {
