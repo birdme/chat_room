@@ -30,8 +30,7 @@ class AdminService:
         if user.role != "admin":
             raise AdminServiceError("需要管理员权限", "ADMIN_001")
 
-    # ────────────── 用户管理 ──────────────
-
+    # 用户管理
     @staticmethod
     def list_users(db: Session, admin: User, skip: int = 0,
                    limit: int = 100, keyword: str = "") -> Tuple[List[UserResponse], int]:
@@ -81,8 +80,22 @@ class AdminService:
             raise AdminServiceError("操作失败", "ADMIN_002")
         return UserResponse.model_validate(updated)
 
-    # ────────────── 聊天室管理 ──────────────
+    @staticmethod
+    def toggle_user_status(db: Session, admin: User, user_id: int) -> UserResponse:
+        AdminService._ensure_admin(admin)
+        user = get_user(db, user_id)
+        if not user:
+            raise AdminServiceError("用户不存在", "ADMIN_002")
+        if user.role == "admin" and user.id != admin.id:
+            raise AdminServiceError("不能操作其他管理员", "ADMIN_003")
+        if user.id == admin.id:
+            raise AdminServiceError("不能禁用自己", "ADMIN_003")
+        updated = update_user(db, user_id, is_active=not user.is_active)
+        if not updated:
+            raise AdminServiceError("操作失败", "ADMIN_002")
+        return UserResponse.model_validate(updated)
 
+    # 聊天室管理
     @staticmethod
     def list_rooms(db: Session, admin: User, skip: int = 0,
                    limit: int = 100) -> List[RoomResponse]:
@@ -105,6 +118,19 @@ class AdminService:
         return update_room(db, room_id, is_active=False) is not None
 
     @staticmethod
+    def toggle_room_status(db: Session, admin: User, room_id: int) -> RoomResponse:
+        AdminService._ensure_admin(admin)
+        room = get_room(db, room_id)
+        if not room:
+            raise AdminServiceError("聊天室不存在", "ADMIN_005")
+        updated = update_room(db, room_id, is_active=not room.is_active)
+        if not updated:
+            raise AdminServiceError("操作失败", "ADMIN_005")
+        resp = RoomResponse.model_validate(updated)
+        resp.member_count = len(get_room_members(db, room_id))
+        return resp
+
+    @staticmethod
     def remove_room_member(db: Session, admin: User, room_id: int,
                            user_id: int) -> bool:
         AdminService._ensure_admin(admin)
@@ -117,8 +143,7 @@ class AdminService:
             raise AdminServiceError("不能移除群主", "ADMIN_007")
         return remove_member_from_room(db, room_id, user_id)
 
-    # ────────────── 系统管理 ──────────────
-
+    # 系统管理
     @staticmethod
     def get_system_stats(db: Session, admin: User) -> dict:
         AdminService._ensure_admin(admin)

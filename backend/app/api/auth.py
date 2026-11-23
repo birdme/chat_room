@@ -2,63 +2,56 @@
 认证 API 路由
 """
 from fastapi import APIRouter, Depends, HTTPException, status
-
 from sqlalchemy.orm import Session
-from datetime import timedelta
 
 from app.database import get_db
-from app.schemas.user import UserCreate, UserLogin, UserResponse, TokenResponse, UserUpdate
-from app.crud.user import (
-    create_user, authenticate_user, get_user,
-    get_user_by_username, update_user, update_last_login,
+from app.schemas.user import (
+    UserCreate, UserLogin, UserResponse, TokenResponse, UserUpdate,
 )
-from app.core.security import create_access_token, get_current_active_user
-from app.core.config import settings
+from app.services.auth_service import AuthService
+from app.core.security import get_current_active_user
 from app.models.user import User
 
 router = APIRouter(prefix="/api/auth", tags=["认证"])
 
+
+def _raise_auth_failure(result) -> None:
+    if not result.success:
+        status_code = 401 if getattr(result, "error_code", "") == "AUTH_002" else 400
+        raise HTTPException(status_code=status_code, detail=result.message)
+
+
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
 def register(data: UserCreate, db: Session = Depends(get_db)):
-    existing = get_user_by_username(db, data.username)
-    if existing:
-        raise HTTPException(status_code=400, detail="用户名已存在")
-    user = create_user(db, username=data.username, password=data.password,
-                       nickname=data.nickname, email=data.email, avatar=data.avatar)
-    token = create_access_token(
-        data={"sub": user.id},
-        expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
-    )
+    result = AuthService.register(db, data)
+    _raise_auth_failure(result)
     return TokenResponse(
-        access_token=token,
-        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-        user=UserResponse.model_validate(user),
+        access_token=result.access_token,
+        expires_in=result.expires_in,
+        user=UserResponse.model_validate(result.user),
     )
+
 
 @router.post("/login", response_model=TokenResponse)
 def login(data: UserLogin, db: Session = Depends(get_db)):
-    user = authenticate_user(db, username=data.username, email=data.email or None, password=data.password)
-    if not user:
-        raise HTTPException(status_code=401, detail="用户名/邮箱或密码错误")
-    update_last_login(db, user.id)
-    token = create_access_token(
-        data={"sub": user.id},
-        expires_delta=timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
-    )
+    result = AuthService.login(db, data)
+    _raise_auth_failure(result)
     return TokenResponse(
-        access_token=token,
-        expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-        user=UserResponse.model_validate(user),
+        access_token=result.access_token,
+        expires_in=result.expires_in,
+        user=UserResponse.model_validate(result.user),
     )
+
 
 @router.get("/me", response_model=UserResponse)
 def get_me(current_user: User = Depends(get_current_active_user)):
-    return UserResponse.model_validate(current_user)
+    return AuthService.get_profile(current_user)
+
 
 @router.put("/me", response_model=UserResponse)
 def update_me(data: UserUpdate, db: Session = Depends(get_db),
               current_user: User = Depends(get_current_active_user)):
-    updated = update_user(db, current_user.id, **data.model_dump(exclude_unset=True))
+    updated = AuthService.update_profile(db, current_user.id, data)
+    if not updated:
+        raise HTTPException(status_code=404, detail="用户不存在")
     return UserResponse.model_validate(updated)
-
-

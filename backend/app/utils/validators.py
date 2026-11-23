@@ -97,7 +97,7 @@ def check_password_strength(password: str) -> Tuple[bool, str, int]:
         messages.append("missing digit")
 
     # Has special character
-    if re.search(r"[!@#$%^&*()_+\-=\[\]{}|;':",./<>?~]", password):
+    if re.search(r"[!@#$%^&*()_+\-=\[\]{}|;':,./<>?~]", password):
         score += 1
     else:
         messages.append("missing special character")
