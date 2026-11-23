@@ -1,32 +1,22 @@
 """
 文件服务层
 """
+import io
+import mimetypes
 import os
 import uuid
-import aiofiles
-from pathlib import Path
-from typing import Optional, List, BinaryIO
+from datetime import datetime
+from typing import Optional, BinaryIO
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.crud import (
     get_room, is_room_member, create_attachment,
-    create_message, get_user,
+    create_message, get_message,
 )
+from app.models.attachment import Attachment
 from app.models.user import User
 from app.schemas.message import AttachmentResponse
-
-
-ALLOWED_EXTENSIONS = {
-    "jpg", "jpeg", "png", "gif", "bmp", "webp", "svg",
-    "txt", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pdf",
-    "zip", "rar", "7z", "tar", "gz",
-    "mp3", "wav", "ogg", "aac",
-    "mp4", "avi", "mov", "wmv", "mkv",
-    "py", "js", "ts", "html", "css", "json", "xml", "yaml", "yml",
-}
-
-MAX_FILE_SIZE = 100 * 1024 * 1024  # 100MB
 
 
 class FileServiceError(Exception):
@@ -55,11 +45,10 @@ class FileService:
             raise FileServiceError("你不是该聊天室成员", "FILE_002")
 
         ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-        if ext not in ALLOWED_EXTENSIONS:
+        if ext not in settings.ALLOWED_EXTENSIONS:
             raise FileServiceError(f"不支持的文件类型: .{ext}", "FILE_003")
 
         # 获取文件大小
-        import io
         if isinstance(file, io.IOBase):
             file.seek(0, os.SEEK_END)
             file_size = file.tell()
@@ -67,8 +56,10 @@ class FileService:
         else:
             file_size = 0
 
-        if file_size > MAX_FILE_SIZE:
-            raise FileServiceError("文件大小超出限制（最大100MB）", "FILE_004")
+        max_size = settings.MAX_UPLOAD_SIZE
+        max_mb = max_size // (1024 * 1024)
+        if file_size > max_size:
+            raise FileServiceError(f"文件大小超出限制（最大{max_mb}MB）", "FILE_004")
 
         # 生成唯一文件名
         unique_name = f"{uuid.uuid4().hex}.{ext}"
@@ -77,13 +68,12 @@ class FileService:
         os.makedirs(relative_dir, exist_ok=True)
         save_path = os.path.join(relative_dir, unique_name)
 
-        # 写入文件
-        content = file.read()
-        with open(save_path, "wb") as f:
-            f.write(content)
+        # 流式写入文件，避免大文件一次性读入内存
+        with open(save_path, "wb") as dest:
+            while chunk := file.read(1024 * 1024):  # 每次读 1MB
+                dest.write(chunk)
 
         # 自动检测 MIME 类型
-        import mimetypes
         mime_type, _ = mimetypes.guess_type(filename)
         mime_type = mime_type or "application/octet-stream"
 
@@ -115,9 +105,6 @@ class FileService:
     @staticmethod
     def get_file_url(db: Session, attachment_id: int, user: User) -> dict:
         """获取文件的下载 URL 和信息"""
-        from app.crud import get_message
-        from app.models.attachment import Attachment
-
         att = db.query(Attachment).filter(Attachment.id == attachment_id).first()
         if not att:
             raise FileServiceError("文件不存在", "FILE_005")
@@ -140,6 +127,3 @@ class FileService:
             "file_path": att.file_path,
             "exists": exists,
         }
-
-
-from datetime import datetime

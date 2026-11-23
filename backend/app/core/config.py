@@ -27,8 +27,16 @@ class Settings(BaseSettings):
 
     # 文件上传
     UPLOAD_DIR: str = "./data/uploads"
-    MAX_UPLOAD_SIZE: int = 50 * 1024 * 1024  # 50MB
+    MAX_UPLOAD_SIZE: int = 100 * 1024 * 1024  # 100MB
     STATIC_URL_PREFIX: str = "/static"
+    ALLOWED_EXTENSIONS: set = {
+        "jpg", "jpeg", "png", "gif", "bmp", "webp", "svg",
+        "txt", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pdf",
+        "zip", "rar", "7z", "tar", "gz",
+        "mp3", "wav", "ogg", "aac",
+        "mp4", "avi", "mov", "wmv", "mkv",
+        "py", "js", "ts", "html", "css", "json", "xml", "yaml", "yml",
+    }
 
     # 速率限制
     RATE_LIMIT_ENABLED: bool = True

@@ -1,10 +1,13 @@
 """
 消息 API 路由
 """
+import os
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.database import get_db
 from app.schemas.message import MessageCreate, MessageResponse
 from app.services.message_service import MessageService, MessageServiceError
@@ -93,3 +96,33 @@ async def upload_file(file: UploadFile = File(...), room_id: int = Form(...),
     except FileServiceError as e:
         _raise_message_error(e)
     return {"message": "上传成功", "file": att.filename}
+
+
+@router.get("/files/{attachment_id}/info", response_model=dict)
+def get_file_info(attachment_id: int,
+                  db: Session = Depends(get_db),
+                  current_user: User = Depends(get_current_active_user)):
+    try:
+        return FileService.get_file_url(db, attachment_id, current_user)
+    except FileServiceError as e:
+        _raise_message_error(e)
+
+
+@router.get("/files/{attachment_id}/download")
+def download_file(attachment_id: int,
+                  db: Session = Depends(get_db),
+                  current_user: User = Depends(get_current_active_user)):
+    try:
+        result = FileService.get_file_url(db, attachment_id, current_user)
+    except FileServiceError as e:
+        _raise_message_error(e)
+
+    if not result["exists"]:
+        raise HTTPException(status_code=404, detail="文件不存在或已被删除")
+
+    full_path = os.path.join(settings.UPLOAD_DIR, result["file_path"])
+    return FileResponse(
+        path=full_path,
+        filename=result["original_name"],
+        media_type=result["mime_type"],
+    )
