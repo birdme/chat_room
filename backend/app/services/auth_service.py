@@ -1,15 +1,14 @@
 """
 认证服务层
 """
-from datetime import datetime, timedelta, timezone
 from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.security import create_access_token, hash_password
+from app.core.security import create_access_token
 from app.crud import (
-    create_user, authenticate_user, get_user, get_user_by_username,
-    update_user, update_last_login, get_users,
+    create_user, authenticate_user, get_user_by_username,
+    get_user_by_email, update_user, update_last_login,
 )
 from app.models.user import User
 from app.schemas.user import UserCreate, UserLogin, UserUpdate, UserResponse, TokenResponse
@@ -37,7 +36,6 @@ class AuthService:
         if existing:
             return AuthResult(success=False, message="用户名已存在", error_code="AUTH_001")
         if data.email:
-            from app.crud.user import get_user_by_email
             if get_user_by_email(db, data.email):
                 return AuthResult(success=False, message="邮箱已被注册", error_code="AUTH_001")
         try:
