@@ -6,6 +6,7 @@ from app.crud.room import (
     get_room, get_rooms, create_room, update_room,
     add_member_to_room, remove_member_from_room,
     get_room_members, get_user_rooms, is_room_member,
+    get_room_member_count, get_room_member_counts,
 )
 from app.crud.message import (
     create_message, get_message, get_room_messages,
@@ -22,6 +23,7 @@ __all__ = [
     "get_room", "get_rooms", "create_room", "update_room",
     "add_member_to_room", "remove_member_from_room",
     "get_room_members", "get_user_rooms", "is_room_member",
+    "get_room_member_count", "get_room_member_counts",
     "create_message", "get_message", "get_room_messages",
     "search_messages", "delete_message", "pin_message", "create_attachment",
     "get_private_chat", "get_private_chat_by_users", "create_private_chat",

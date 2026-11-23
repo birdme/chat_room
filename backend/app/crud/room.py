@@ -1,7 +1,8 @@
 """
 聊天室 CRUD
 """
-from typing import Optional, List
+from typing import Optional, List, Dict
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.room import Room, room_members
@@ -82,6 +83,29 @@ def get_room_members(db: Session, room_id: int) -> List[User]:
     if not room:
         return []
     return room.members.all()
+
+
+def get_room_member_count(db: Session, room_id: int) -> int:
+    """获取聊天室成员数量（不加载全量成员数据）"""
+    return db.query(room_members).filter(
+        room_members.c.room_id == room_id
+    ).count()
+
+
+def get_room_member_counts(db: Session, room_ids: List[int]) -> Dict[int, int]:
+    """批量获取多个聊天室的成员数量（单条 SQL，避免 N+1）"""
+    if not room_ids:
+        return {}
+    rows = (
+        db.query(
+            room_members.c.room_id,
+            func.count(room_members.c.user_id).label("cnt"),
+        )
+        .filter(room_members.c.room_id.in_(room_ids))
+        .group_by(room_members.c.room_id)
+        .all()
+    )
+    return {room_id: cnt for room_id, cnt in rows}
 
 
 def get_user_rooms(db: Session, user_id: int) -> List[Room]:

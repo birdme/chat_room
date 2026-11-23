@@ -8,7 +8,7 @@ from app.crud import (
     get_room, get_rooms, create_room, update_room,
     add_member_to_room, remove_member_from_room,
     get_room_members, get_user_rooms, is_room_member,
-    get_user,
+    get_user, get_room_member_count, get_room_member_counts,
 )
 from app.models.room import Room
 from app.models.user import User
@@ -42,32 +42,17 @@ class RoomService:
             raise RoomServiceError("聊天室不存在", "ROOM_002")
         if not room.is_active:
             raise RoomServiceError("聊天室已关闭", "ROOM_002")
-        member_count = len(get_room_members(db, room_id)) if hasattr(room, "members") else 0
-        resp = RoomResponse.model_validate(room)
-        resp.member_count = member_count
-        return resp
+        return RoomService._to_response(db, room)
 
     @staticmethod
     def list_rooms(db: Session, skip: int = 0, limit: int = 50) -> List[RoomResponse]:
         rooms = get_rooms(db, skip=skip, limit=limit)
-        result = []
-        for room in rooms:
-            member_count = len(get_room_members(db, room.id)) if hasattr(room, "members") else 0
-            resp = RoomResponse.model_validate(room)
-            resp.member_count = member_count
-            result.append(resp)
-        return result
+        return RoomService._batch_to_response(db, rooms)
 
     @staticmethod
     def list_user_rooms(db: Session, user: User) -> List[RoomResponse]:
         rooms = get_user_rooms(db, user.id)
-        result = []
-        for room in rooms:
-            member_count = len(get_room_members(db, room.id)) if hasattr(room, "members") else 0
-            resp = RoomResponse.model_validate(room)
-            resp.member_count = member_count
-            result.append(resp)
-        return result
+        return RoomService._batch_to_response(db, rooms)
 
     @staticmethod
     def update(db: Session, room_id: int, data: RoomUpdate, user: User) -> RoomResponse:
@@ -96,8 +81,8 @@ class RoomService:
         room = get_room(db, room_id)
         if not room or not room.is_active:
             raise RoomServiceError("聊天室不存在或已关闭", "ROOM_002")
-        members = get_room_members(db, room_id)
-        if len(members) >= room.max_members:
+        member_count = get_room_member_count(db, room_id)
+        if member_count >= room.max_members:
             raise RoomServiceError("聊天室人数已满", "ROOM_004")
         return add_member_to_room(db, room_id, user.id)
 
@@ -145,7 +130,19 @@ class RoomService:
 
     @staticmethod
     def _to_response(db: Session, room: Room) -> RoomResponse:
-        member_count = len(get_room_members(db, room.id))
+        member_count = get_room_member_count(db, room.id)
         resp = RoomResponse.model_validate(room)
         resp.member_count = member_count
         return resp
+
+    @staticmethod
+    def _batch_to_response(db: Session, rooms: List[Room]) -> List[RoomResponse]:
+        """批量转换 Room → RoomResponse，一次性查询所有成员数，避免 N+1"""
+        room_ids = [room.id for room in rooms]
+        counts = get_room_member_counts(db, room_ids)
+        result = []
+        for room in rooms:
+            resp = RoomResponse.model_validate(room)
+            resp.member_count = counts.get(room.id, 0)
+            result.append(resp)
+        return result

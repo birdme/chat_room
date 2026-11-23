@@ -1,4 +1,5 @@
-from typing import Optional, List
+from typing import Optional, List, Any
+from datetime import datetime
 from pydantic import BaseModel, Field
 
 
@@ -39,3 +40,11 @@ class RoomResponse(BaseModel):
     updated_at: str
 
     model_config = {"from_attributes": True}
+
+    @classmethod
+    def model_validate(cls, obj: Any) -> "RoomResponse":
+        if hasattr(obj, "created_at") and isinstance(obj.created_at, datetime):
+            obj.created_at = obj.created_at.isoformat()
+        if hasattr(obj, "updated_at") and isinstance(obj.updated_at, datetime):
+            obj.updated_at = obj.updated_at.isoformat()
+        return super().model_validate(obj)
