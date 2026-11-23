@@ -1,7 +1,18 @@
 """
-文件存储模块
-支持本地存储
+文件存储模块（已弃用）
+
+⚠️ 此模块仅保留向后兼容。新代码请使用 app.services.file_service.FileService，
+它提供了更完整的文件上传/下载/权限控制能力，且已支持流式写入。
+
+本模块与 FileService 功能重叠（Issue #49），后续将逐步移除。
 """
+import warnings
+warnings.warn(
+    "app.core.file_storage 已弃用，请改用 app.services.file_service.FileService",
+    DeprecationWarning,
+    stacklevel=2,
+)
+
 import os
 import uuid
 from pathlib import Path
