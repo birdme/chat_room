@@ -15,7 +15,6 @@ from app.crud.private_chat import (
     get_private_chat, get_private_chat_by_users, create_private_chat,
     is_private_chat_participant, get_user_private_chats, delete_private_chat,
 )
-from app.crud.write_user import *
 
 __all__ = [
     "get_user", "get_user_by_username", "get_users",

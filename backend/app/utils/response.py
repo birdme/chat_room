@@ -7,6 +7,8 @@
 from typing import Any, Generic, List, Optional, TypeVar
 from pydantic import BaseModel
 
+from app.schemas.common import PageResponse
+
 T = TypeVar("T")
 
 
@@ -15,15 +17,6 @@ class ApiResponse(BaseModel):
     code: int = 200
     message: str = "ok"
     data: Any = None
-
-
-class PageResponse(BaseModel, Generic[T]):
-    """分页响应"""
-    items: List[T]
-    total: int
-    page: int
-    page_size: int
-    total_pages: int
 
 
 def success(data: Any = None, message: str = "ok") -> ApiResponse:
@@ -62,7 +55,7 @@ def server_error(message: str = "服务器内部错误") -> ApiResponse:
 
 
 def page(items: List[T], total: int, page_num: int, page_size: int) -> ApiResponse:
-    """分页响应"""
+    """分页响应，复用 app.schemas.common 中的 PageResponse"""
     total_pages = (total + page_size - 1) // page_size if page_size > 0 else 0
     return success(
         data=PageResponse(

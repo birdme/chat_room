@@ -22,10 +22,10 @@
 
 **按全局 `~/.codex/AGENTS.md` 的「写文件：强制协议」执行**，本机特有的只有下面三条：
 
-- **`apply_patch` 不可用。** 它是 custom(freeform) 工具，桥接只转发具名 function 工具，
-  模型压根拿不到；万一被转发回来并调用，会以
-  `Fatal error: tool apply_patch invoked with incompatible payload` 掐死整个回合。
-  **不要写 `*** Begin Patch` 信封。**
+- **`apply_patch` 可用**（2026-11-23 起）。已用自建代理
+  `C:\Users\unicom\proxy\responses_proxy.py`（端口 8770）替掉旧桥接，
+  它把 custom 工具还原成 `custom_tool_call` + 原始 `input`。
+  **改文件首选 `apply_patch`**，整篇大文件再用下面的分块写法。
 - **MCP 文件工具 `mcp__file_tools__*` 不可用。** Codex 把 MCP 工具推迟到 `tool_search`
   后面发出（`tool_search_always_defer_mcp_tools`），而桥接丢弃 `tool_search` → 模型看不到。
 - **强制的写入方式**：单次 ≤ 40 行，第 1 块 `[System.IO.File]::WriteAllText`，
