@@ -1,6 +1,6 @@
-from typing import Optional, List
-from pydantic import BaseModel, Field
+from typing import Optional, List, Any
 from datetime import datetime
+from pydantic import BaseModel, Field
 
 
 class AttachmentResponse(BaseModel):
@@ -13,6 +13,12 @@ class AttachmentResponse(BaseModel):
     created_at: str
 
     model_config = {"from_attributes": True}
+
+    @classmethod
+    def model_validate(cls, obj: Any) -> "AttachmentResponse":
+        if hasattr(obj, "created_at") and isinstance(obj.created_at, datetime):
+            obj.created_at = obj.created_at.isoformat()
+        return super().model_validate(obj)
 
 
 class MessageCreate(BaseModel):
@@ -37,6 +43,14 @@ class MessageResponse(BaseModel):
     updated_at: str
 
     model_config = {"from_attributes": True}
+
+    @classmethod
+    def model_validate(cls, obj: Any) -> "MessageResponse":
+        if hasattr(obj, "created_at") and isinstance(obj.created_at, datetime):
+            obj.created_at = obj.created_at.isoformat()
+        if hasattr(obj, "updated_at") and isinstance(obj.updated_at, datetime):
+            obj.updated_at = obj.updated_at.isoformat()
+        return super().model_validate(obj)
 
 
 class MessageSearch(BaseModel):

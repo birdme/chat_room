@@ -1,18 +1,14 @@
 """
 消息服务层
 """
-import json
-import os
-from datetime import datetime
 from typing import Optional, List
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.crud import (
-    get_room, is_room_member, get_user,
+    get_room, is_room_member,
     create_message, get_message, get_room_messages,
     search_messages, delete_message as crud_delete_message,
-    pin_message as crud_pin_message, create_attachment,
+    pin_message as crud_pin_message,
 )
 from app.models.message import Message
 from app.models.user import User
@@ -41,10 +37,6 @@ class MessageService:
                              msg_type=data.msg_type or "text",
                              content=data.content or "",
                              reply_to=data.reply_to or 0)
-
-        # 如果是文件类型，将消息写入对应聊天室的 JSON 文件
-        if data.msg_type in ("file", "image"):
-            MessageService._write_to_text_file(db, msg, sender)
 
         return MessageService._to_response(msg, sender)
 
@@ -98,28 +90,6 @@ class MessageService:
         return crud_pin_message(db, message_id)
 
     @staticmethod
-    def _write_to_text_file(db: Session, msg: Message, sender: User):
-        """将文件/图片消息写入聊天室对应的文本文件"""
-        try:
-            msg_dir = os.path.join(settings.UPLOAD_DIR, "messages", str(msg.room_id))
-            os.makedirs(msg_dir, exist_ok=True)
-            file_path = os.path.join(msg_dir, f"{msg.id:06d}.json")
-            entry = {
-                "id": msg.id,
-                "room_id": msg.room_id,
-                "sender_id": msg.sender_id,
-                "sender_name": sender.nickname,
-                "msg_type": msg.msg_type,
-                "content": msg.content,
-                "reply_to": msg.reply_to,
-                "created_at": msg.created_at.isoformat() if msg.created_at else datetime.now().isoformat(),
-            }
-            with open(file_path, "w", encoding="utf-8") as f:
-                json.dump(entry, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass  # 非关键逻辑，不阻塞消息发送
-
-    @staticmethod
     def _to_response(msg: Message, sender: Optional[User] = None) -> MessageResponse:
         if sender is None and msg.sender:
             sender = msg.sender
@@ -127,6 +97,9 @@ class MessageService:
         if sender:
             resp.sender_name = sender.nickname or sender.username
             resp.sender_avatar = sender.avatar or ""
+        else:
+            resp.sender_name = f"用户{msg.sender_id}"
+            resp.sender_avatar = ""
         if msg.attachments:
             resp.attachments = [AttachmentResponse.model_validate(a) for a in msg.attachments]
         return resp

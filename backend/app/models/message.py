@@ -38,7 +38,7 @@ class Message(Base):
     sender = relationship("User", foreign_keys=[sender_id])
     room = relationship("Room", back_populates="messages")
     private_chat = relationship("PrivateChat", back_populates="messages")
-    attachments = relationship("Attachment", back_populates="message", lazy="dynamic")
+    attachments = relationship("Attachment", back_populates="message", lazy="selectin")
 
     def get_mentions_list(self):
         if not self.mentions:

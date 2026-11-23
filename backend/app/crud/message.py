@@ -28,7 +28,7 @@ def create_message(db: Session, room_id: int, sender_id: int,
 def get_message(db: Session, message_id: int) -> Optional[Message]:
     return (
         db.query(Message)
-        .options(joinedload(Message.sender), joinedload(Message.attachments))
+        .options(joinedload(Message.sender))
         .filter(Message.id == message_id)
         .first()
     )
@@ -38,7 +38,7 @@ def get_room_messages(db: Session, room_id: int, skip: int = 0,
                       limit: int = 100) -> List[Message]:
     return (
         db.query(Message)
-        .options(joinedload(Message.sender), joinedload(Message.attachments))
+        .options(joinedload(Message.sender))
         .filter(Message.room_id == room_id, Message.is_deleted.is_(False))
         .order_by(desc(Message.created_at))
         .offset(skip)
@@ -53,7 +53,7 @@ def search_messages(db: Session, room_id: int, keyword: str = "",
                     skip: int = 0, limit: int = 50) -> List[Message]:
     query = (
         db.query(Message)
-        .options(joinedload(Message.sender), joinedload(Message.attachments))
+        .options(joinedload(Message.sender))
         .filter(Message.room_id == room_id, Message.is_deleted.is_(False))
     )
     if keyword:
