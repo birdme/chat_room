@@ -125,4 +125,5 @@ def download_file(attachment_id: int,
         path=full_path,
         filename=result["original_name"],
         media_type=result["mime_type"],
+        headers={"X-Content-Type-Options": "nosniff"},
     )

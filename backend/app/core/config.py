@@ -40,12 +40,15 @@ class Settings(BaseSettings):
     MAX_UPLOAD_SIZE: int = 100 * 1024 * 1024  # 100MB
     STATIC_URL_PREFIX: str = "/static"
     ALLOWED_EXTENSIONS: set = {
-        "jpg", "jpeg", "png", "gif", "bmp", "webp", "svg",
+        # 图片（排除 svg/html：可被浏览器渲染为可执行内容，存在 XSS 风险）
+        "jpg", "jpeg", "png", "gif", "bmp", "webp",
+        # 文档
         "txt", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "pdf",
+        # 压缩包
         "zip", "rar", "7z", "tar", "gz",
+        # 音视频
         "mp3", "wav", "ogg", "aac",
         "mp4", "avi", "mov", "wmv", "mkv",
-        "py", "js", "ts", "html", "css", "json", "xml", "yaml", "yml",
     }
 
     # 速率限制 — 注意：默认内存实现仅适用于单实例部署
