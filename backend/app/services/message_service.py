@@ -9,6 +9,7 @@ from app.crud import (
     create_message, get_message, get_room_messages,
     search_messages, delete_message as crud_delete_message,
     pin_message as crud_pin_message,
+    get_private_chat, is_private_chat_participant,
 )
 from app.models.message import Message
 from app.models.user import User
@@ -27,13 +28,24 @@ class MessageService:
 
     @staticmethod
     def send_message(db: Session, data: MessageCreate, sender: User) -> MessageResponse:
-        room = get_room(db, data.room_id)
-        if not room or not room.is_active:
-            raise MessageServiceError("聊天室不存在或已关闭", "MSG_001")
-        if not is_room_member(db, data.room_id, sender.id):
-            raise MessageServiceError("你不是该聊天室成员", "MSG_002")
+        if data.room_id:
+            room = get_room(db, data.room_id)
+            if not room or not room.is_active:
+                raise MessageServiceError("聊天室不存在或已关闭", "MSG_001")
+            if not is_room_member(db, data.room_id, sender.id):
+                raise MessageServiceError("你不是该聊天室成员", "MSG_002")
+        elif data.private_chat_id:
+            chat = get_private_chat(db, data.private_chat_id)
+            if not chat:
+                raise MessageServiceError("私聊会话不存在", "MSG_005")
+            if not is_private_chat_participant(db, data.private_chat_id, sender.id):
+                raise MessageServiceError("你不是该私聊的参与者", "MSG_002")
+        else:
+            raise MessageServiceError("必须指定聊天室或私聊会话", "MSG_005")
 
-        msg = create_message(db, room_id=data.room_id, sender_id=sender.id,
+        msg = create_message(db, room_id=data.room_id,
+                             private_chat_id=data.private_chat_id,
+                             sender_id=sender.id,
                              msg_type=data.msg_type or "text",
                              content=data.content or "",
                              reply_to=data.reply_to or 0)

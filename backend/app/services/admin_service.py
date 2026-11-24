@@ -6,8 +6,9 @@ from datetime import datetime, timezone, timedelta
 from sqlalchemy.orm import Session
 
 from app.crud import (
-    get_user, get_users, get_rooms, get_room, update_user, update_room,
-    get_room_members, remove_member_from_room, is_room_member, count_users,
+    get_user, get_users, get_rooms, count_rooms, get_room, update_user, update_room,
+    get_room_member_count, get_room_member_counts,
+    remove_member_from_room, is_room_member, count_users,
 )
 from app.models.user import User
 from app.models.room import Room
@@ -99,11 +100,11 @@ class AdminService:
                    limit: int = 100) -> List[RoomResponse]:
         AdminService._ensure_admin(admin)
         rooms = get_rooms(db, skip=skip, limit=limit)
+        counts = get_room_member_counts(db, [room.id for room in rooms])
         result = []
         for room in rooms:
-            member_count = len(get_room_members(db, room.id))
             resp = RoomResponse.model_validate(room)
-            resp.member_count = member_count
+            resp.member_count = counts.get(room.id, 0)
             result.append(resp)
         return result
 
@@ -125,7 +126,7 @@ class AdminService:
         if not updated:
             raise AdminServiceError("操作失败", "ADMIN_005")
         resp = RoomResponse.model_validate(updated)
-        resp.member_count = len(get_room_members(db, room_id))
+        resp.member_count = get_room_member_count(db, room_id)
         return resp
 
     @staticmethod
@@ -145,8 +146,8 @@ class AdminService:
     @staticmethod
     def get_system_stats(db: Session, admin: User) -> dict:
         AdminService._ensure_admin(admin)
-        total_users = len(get_users(db))
-        total_rooms = len(get_rooms(db))
+        total_users = count_users(db)
+        total_rooms = count_rooms(db)
         total_messages = db.query(Message).count()
         today_start = datetime.now(timezone.utc).replace(
             hour=0, minute=0, second=0, microsecond=0
@@ -173,7 +174,7 @@ class AdminService:
             raise AdminServiceError("聊天室不存在", "ADMIN_005")
 
         cutoff = datetime.now(timezone.utc) - timedelta(days=days)
-        member_count = len(get_room_members(db, room_id))
+        member_count = get_room_member_count(db, room_id)
         msg_count = db.query(Message).filter(
             Message.room_id == room_id,
             Message.created_at >= cutoff,

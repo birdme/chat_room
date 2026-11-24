@@ -1,6 +1,10 @@
 """
 WebSocket 路由（薄层）
 只负责认证、连接建立/断开，业务逻辑委托给 websocket.handlers
+
+注意：此处直接引用少量 CRUD 查询是刻意的——WebSocket 是实时连接层，
+仅做轻量级的连接验证（token、成员/参与者检查），不承载完整业务逻辑。
+业务消息的发送/删除/置顶等操作统一走 MessageService（见 websocket.handlers）。
 """
 import logging
 from typing import Optional

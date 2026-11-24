@@ -22,7 +22,8 @@ class AttachmentResponse(BaseModel):
 
 
 class MessageCreate(BaseModel):
-    room_id: int = Field(..., description="聊天室ID")
+    room_id: Optional[int] = Field(None, description="聊天室ID")
+    private_chat_id: Optional[int] = Field(None, description="私聊会话ID")
     msg_type: Optional[str] = Field(default="text", pattern=r"^(text|image|file|system|notice)$")
     content: Optional[str] = Field(default="", description="内容")
     reply_to: Optional[int] = Field(default=0, description="回复的消息ID")
@@ -30,7 +31,8 @@ class MessageCreate(BaseModel):
 
 class MessageResponse(BaseModel):
     id: int
-    room_id: int
+    room_id: Optional[int] = None
+    private_chat_id: Optional[int] = None
     sender_id: int
     sender_name: str = ""
     sender_avatar: str = ""

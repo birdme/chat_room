@@ -4,18 +4,16 @@ WebSocket 消息处理器
 """
 import json
 import logging
-from typing import Optional, Any
+from typing import Any
 from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
 from app.websocket.manager import manager
-from app.database import get_db
 from app.models.user import User
-from app.crud.message import create_message, get_message
-from app.crud.room import get_room, is_room_member
-from app.crud.private_chat import get_private_chat, is_private_chat_participant
+from app.crud.message import get_message
 from app.schemas.message import MessageCreate
+from app.services.message_service import MessageService, MessageServiceError
 
 logger = logging.getLogger(__name__)
 
@@ -152,28 +150,33 @@ async def _handle_new_message(data: dict, user_id: int, scope: dict, db: Session
         )
         return
 
-    # 验证回复的消息
-    if reply_to and room_id:
-        replied_msg = get_message(db, reply_to)
-        if not replied_msg or replied_msg.room_id != room_id:
-            await manager.send_personal_message(
-                {"type": "error", "message": "回复的消息不存在或不在当前房间"}, user_id
-            )
-            return
-
     user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        await manager.send_personal_message(
+            {"type": "error", "message": "用户不存在"}, user_id
+        )
+        return
+
+    try:
+        result = MessageService.send_message(
+            db, MessageCreate(
+                room_id=room_id,
+                private_chat_id=private_chat_id,
+                msg_type=msg_type,
+                content=content,
+                reply_to=reply_to,
+            ), user,
+        )
+    except MessageServiceError as e:
+        await manager.send_personal_message(
+            {"type": "error", "message": e.message}, user_id
+        )
+        return
+
+    message_data = result.model_dump()
 
     if room_id:
         # 发送到聊天室
-        msg = create_message(
-            db=db,
-            room_id=room_id,
-            sender_id=user_id,
-            msg_type=msg_type,
-            content=content,
-            reply_to=reply_to,
-        )
-        message_data = _build_message_response(msg, user)
         message_data["room_id"] = room_id
         await manager.broadcast_to_room(
             {"type": "new_message", "message": message_data},
@@ -182,27 +185,6 @@ async def _handle_new_message(data: dict, user_id: int, scope: dict, db: Session
 
     elif private_chat_id:
         # 发送到私聊
-        chat = get_private_chat(db, private_chat_id)
-        if not chat:
-            await manager.send_personal_message(
-                {"type": "error", "message": "私聊会话不存在"}, user_id
-            )
-            return
-        if not is_private_chat_participant(db, private_chat_id, user_id):
-            await manager.send_personal_message(
-                {"type": "error", "message": "你不是该私聊的参与者"}, user_id
-            )
-            return
-
-        msg = create_message(
-            db=db,
-            private_chat_id=private_chat_id,
-            sender_id=user_id,
-            msg_type=msg_type,
-            content=content,
-            reply_to=reply_to,
-        )
-        message_data = _build_message_response(msg, user)
         message_data["private_chat_id"] = private_chat_id
         await manager.broadcast_to_private_chat(
             {"type": "new_message", "message": message_data},
@@ -261,36 +243,39 @@ async def _handle_edit_message(data: dict, user_id: int, scope: dict, db: Sessio
 async def _handle_delete_message(data: dict, user_id: int, scope: dict, db: Session):
     """删除消息"""
     message_id = data.get("message_id", 0)
-    msg = get_message(db, message_id)
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        await manager.send_personal_message(
+            {"type": "error", "message": "用户不存在"}, user_id
+        )
+        return
 
-    if not msg:
+    try:
+        deleted = MessageService.delete_message(db, message_id, user)
+    except MessageServiceError as e:
+        await manager.send_personal_message(
+            {"type": "error", "message": e.message}, user_id
+        )
+        return
+    if not deleted:
         await manager.send_personal_message(
             {"type": "error", "message": "消息不存在"}, user_id
         )
         return
 
-    if msg.sender_id != user_id:
-        # 检查是否管理员或房主
-        user = db.query(User).filter(User.id == user_id).first()
-        if not user or user.role not in ("admin", "owner"):
-            await manager.send_personal_message(
-                {"type": "error", "message": "无权删除此消息"}, user_id
-            )
-            return
-
-    msg.is_deleted = True
-    db.commit()
+    msg = get_message(db, message_id)
 
     broadcast_data = {
         "type": "message_deleted",
         "message_id": message_id,
     }
-    if msg.room_id:
-        broadcast_data["room_id"] = msg.room_id
-        await manager.broadcast_to_room(broadcast_data, msg.room_id)
-    if msg.private_chat_id:
-        broadcast_data["private_chat_id"] = msg.private_chat_id
-        await manager.broadcast_to_private_chat(broadcast_data, msg.private_chat_id)
+    if msg:
+        if msg.room_id:
+            broadcast_data["room_id"] = msg.room_id
+            await manager.broadcast_to_room(broadcast_data, msg.room_id)
+        if msg.private_chat_id:
+            broadcast_data["private_chat_id"] = msg.private_chat_id
+            await manager.broadcast_to_private_chat(broadcast_data, msg.private_chat_id)
 
 
 async def _handle_pin_message(data: dict, user_id: int, scope: dict, db: Session):
@@ -304,38 +289,33 @@ async def _handle_pin_message(data: dict, user_id: int, scope: dict, db: Session
         )
         return
 
-    # 权限检查
     user = db.query(User).filter(User.id == user_id).first()
-    room = get_room(db, room_id)
-    if not room or not user:
+    if not user:
         await manager.send_personal_message(
-            {"type": "error", "message": "房间或用户不存在"}, user_id
+            {"type": "error", "message": "用户不存在"}, user_id
         )
         return
 
-    is_admin = user.role in ("admin", "owner")
-    is_owner = room.creator_id == user_id
-    if not is_admin and not is_owner:
+    try:
+        updated = MessageService.pin_message(db, message_id, user)
+    except MessageServiceError as e:
         await manager.send_personal_message(
-            {"type": "error", "message": "无权操作置顶"}, user_id
+            {"type": "error", "message": e.message}, user_id
         )
         return
-
-    msg = get_message(db, message_id)
-    if not msg:
+    if not updated:
         await manager.send_personal_message(
             {"type": "error", "message": "消息不存在"}, user_id
         )
         return
 
-    msg.is_pinned = not msg.is_pinned
-    db.commit()
+    msg = get_message(db, message_id)
 
     await manager.broadcast_to_room(
         {
             "type": "message_pinned",
             "message_id": message_id,
-            "is_pinned": msg.is_pinned,
+            "is_pinned": msg.is_pinned if msg else True,
             "room_id": room_id,
             "pinned_by": user_id,
         },
@@ -388,21 +368,3 @@ _handlers: dict[str, Any] = {
     "join_room": _handle_join_room,
     "leave_room": _handle_leave_room,
 }
-
-
-def _build_message_response(msg, user) -> dict:
-    """构建消息响应数据"""
-    return {
-        "id": msg.id,
-        "sender_id": msg.sender_id,
-        "sender_name": user.nickname if user else "",
-        "sender_avatar": user.avatar if user else "",
-        "msg_type": msg.msg_type,
-        "content": msg.content,
-        "reply_to": msg.reply_to,
-        "is_pinned": getattr(msg, "is_pinned", False),
-        "is_deleted": getattr(msg, "is_deleted", False),
-        "attachments": getattr(msg, "attachments", []),
-        "created_at": msg.created_at.isoformat() if hasattr(msg.created_at, 'isoformat') else str(msg.created_at),
-        "updated_at": msg.updated_at.isoformat() if hasattr(msg.updated_at, 'isoformat') else str(msg.updated_at),
-    }

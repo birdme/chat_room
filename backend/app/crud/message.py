@@ -9,11 +9,13 @@ from app.models.message import Message
 from app.models.attachment import Attachment
 
 
-def create_message(db: Session, room_id: int, sender_id: int,
+def create_message(db: Session, room_id: Optional[int] = None, sender_id: int = 0,
+                   private_chat_id: Optional[int] = None,
                    msg_type: str = "text", content: str = "",
                    reply_to: int = 0) -> Message:
     msg = Message(
         room_id=room_id,
+        private_chat_id=private_chat_id,
         sender_id=sender_id,
         msg_type=msg_type,
         content=content,

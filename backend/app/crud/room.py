@@ -18,6 +18,14 @@ def get_rooms(db: Session, skip: int = 0, limit: int = 50) -> List[Room]:
     return db.query(Room).filter(Room.is_active.is_(True)).offset(skip).limit(limit).all()
 
 
+def count_rooms(db: Session, active_only: bool = True) -> int:
+    """统计聊天室总数"""
+    query = db.query(Room)
+    if active_only:
+        query = query.filter(Room.is_active.is_(True))
+    return query.count()
+
+
 def create_room(db: Session, name: str, description: str,
                 owner_id: int, type: str = "group",
                 max_members: int = settings.DEFAULT_MAX_MEMBERS) -> Room:
