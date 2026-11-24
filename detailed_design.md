@@ -357,6 +357,12 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - 请求头: Authorization: Bearer {token}
 - 响应: [RoomMemberResponse]
 
+#### 5.2.8 导出聊天室聊天记录
+- URL: GET /api/rooms/{room_id}/export
+- 请求头: Authorization: Bearer {token}
+- 响应: 文本文件下载（txt, UTF-8, CRLF 换行）
+- 说明: 要求聊天室成员或管理员；从 `data/messages/room_{room_id}.json` 读取并导出行格式化文本
+
 ### 5.3 消息模块
 
 #### 5.3.1 发送消息
@@ -407,6 +413,13 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - 请求头: Authorization: Bearer {token}
 - 响应: 文件二进制 (attachment)
 - 说明: 响应带 X-Content-Type-Options: nosniff 安全头
+
+#### 5.3.9 导出私聊聊天记录
+- URL: GET /api/private/{target_user_id}/export
+- 请求头: Authorization: Bearer {token}
+- 响应: 文本文件下载（txt, UTF-8, CRLF 换行）
+- 说明: 要求当前用户与 `target_user_id` 之间存在私聊会话且为参与者；
+  从 `data/messages/private_{小ID}-{大ID}.json` 读取并导出行格式化文本
 
 ### 5.4 管理员模块
 
@@ -627,7 +640,7 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 ## 9. 清理/保留机制（当前实现）
 
 > 当前版本未实现自动定时清理机制。
-> 消息数据保存在 SQLite 数据库中，由运维自行管理磁盘空间。
+> 聊天记录以 JSONL 文件存储（`data/messages/`），由运维自行管理磁盘空间。
 
 ### 9.1 当前状态
 
@@ -635,7 +648,7 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 |------|------|
 | 自动清理定时任务 | ❌ 未实现 |
 | 到期提醒 | ❌ 未实现 |
-| 导出聊天记录 | ❌ 未实现（前端可自行处理） |
+| 导出聊天记录 | ✅ 已实现：`GET /api/rooms/{room_id}/export`、`GET /api/private/{target_user_id}/export` |
 | 消息保留策略 | 由运维/DBA 管理 |
 
 ### 9.2 未来扩展（可选）

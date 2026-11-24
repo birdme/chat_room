@@ -199,3 +199,59 @@ class ChatRecordService:
     def delete_private_file(uid1: int, uid2: int) -> bool:
         """删除私聊记录文件"""
         return delete_message_file(private_message_path(uid1, uid2))
+
+    # ---------- 导出 ----------
+
+    @staticmethod
+    def _format_record_text(record: Dict[str, Any]) -> str:
+        """将单条 JSONL 记录格式化为导出文本行"""
+        # 时间格式化：YYYY-MM-DD HH:MM:SS
+        ts = record.get("ts") or 0
+        if ts > 1e12:
+            ts = ts / 1000
+        formatted_time = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        sender_name = record.get("sender_name") or f"用户{record.get('sender_id', '?')}"
+        content = record.get("content") or ""
+        msg_type = record.get("msg_type") or "text"
+
+        if msg_type in ("file", "image"):
+            atts = record.get("attachments") or []
+            if atts:
+                att = atts[0]
+                size = att.get("file_size") or 0
+                original = att.get("original_name") or record.get("content") or "文件"
+                return f"[{formatted_time}] {sender_name}: [文件] {original} ({size} bytes)"
+            return f"[{formatted_time}] {sender_name}: [文件] {content}"
+
+        return f"[{formatted_time}] {sender_name}: {content}"
+
+    @staticmethod
+    def _build_export_text(
+        records: List[Dict[str, Any]],
+        title: Optional[str] = None,
+    ) -> str:
+        """将记录列表格式化为导出文本（含头部声明）"""
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        lines = [f"此文件由用户于{now}导出，服务器不保留历史记录"]
+        if title:
+            lines.insert(0, title)
+        for record in records:
+            formatted = ChatRecordService._format_record_text(record)
+            if formatted:
+                lines.append(formatted)
+        # 换行符 CRLF
+        return "\r\n".join(lines) + "\r\n"
+
+    @staticmethod
+    def export_room_messages(room_id: int) -> str:
+        """导出聊天室记录文本（倒序，最新在前）"""
+        records = ChatRecordService.read_room_messages(room_id)
+        title = f"聊天室记录 (room={room_id})"
+        return ChatRecordService._build_export_text(records, title=title)
+
+    @staticmethod
+    def export_private_messages(uid1: int, uid2: int) -> str:
+        """导出私聊记录文本（倒序，最新在前）"""
+        records = ChatRecordService.read_private_messages(uid1, uid2)
+        title = f"私聊记录 ({uid1}-{uid2})"
+        return ChatRecordService._build_export_text(records, title=title)
