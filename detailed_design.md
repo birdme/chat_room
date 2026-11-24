@@ -1,9 +1,13 @@
 # 内网聊天室系统详细设计说明书
 
 ## 文档信息
-- 版本：v1.7
-- 日期：2026-11-04
-- 状态：初稿
+- 版本：v2.0
+- 日期：2026-11-24
+- 状态：评审后更新版（反映当前实际实现）
+
+> 本文档已根据 2026-11-24 的代码评审结果与当前实际实现同步更新。
+> 原 v1.x 中的部分设计（消息文件化存储、邮箱验证码登录、入群审批流程等）
+> 已在当前代码中改为更简化的实现，相关章节已标注。
 
 ---
 
@@ -43,48 +47,52 @@
          |         数据存储层                |
          |  +----------+   +----------+     |
          |  |  SQLite  |   |  本地文件  |     |
-         |  | (用户/会话) |   │ (聊天记录)  |     |
+         |  | (用户/聊天室/|   │ (附件文件) |     |
+         |  |  消息/私聊)  |   │  (UPLOAD_DIR)|  |
          |  +----------+   +----------+     |
          +---------------------------------+
 `
 
 ### 1.2 技术栈
-- 后端：Python 3.10 + FastAPI
+- 后端：Python 3.13 + FastAPI
+- ORM：SQLAlchemy 2.0
 - 数据库：SQLite
 - WebSocket：FastAPI WebSocket
-- 认证：JWT Token
-- 文件存储：本地文件系统
+- 认证：JWT (HS256) + bcrypt 密码哈希
+- 文件存储：本地文件系统（流式写入，1MB 分块）
+- 配置：Pydantic Settings（支持环境变量覆盖）
+- 前端：Vue 3 + Vite + Element Plus + Pinia + Vue Router + axios
 
 ---
 
 ## 2. 功能模块设计
 
 ### 2.1 用户模块 (Auth)
-- 用户注册（邮箱+密码）
-- 用户登录
-- 邮箱验证码
-- Token刷新
-- 多点登录支持
+- 用户注册（用户名+密码，可选邮箱/昵称/头像）
+- 用户登录（用户名或邮箱 + 密码）
+- 获取/更新个人资料（GET/PUT /api/auth/me）
+- JWT 令牌认证（30 分钟过期）
 
 ### 2.2 聊天室模块
 - 创建聊天室
-- 解散聊天室
-- 申请加入
-- 审批加入
-- 成员管理
-- 发送消息（文件存储）
+- 获取/修改聊天室信息
+- 加入/退出聊天室（join/leave）
+- 成员列表查询
+- 最大成员数限制与成员数统计
 
 ### 2.3 私聊模块
-- 发起私聊
-- 发送消息（文件存储）
-- 查看历史（默认2天）
-- 导出聊天记录
+- 通过 WebSocket 建立/加入私聊会话
+- 发送私聊消息（WebSocket）
+- 会话参与者权限校验
+- 私聊消息存储于 SQLite（Message 表，private_chat_id 关联）
 
 ### 2.4 文件模块
-- 文件上传
+- 文件上传（流式写入，1MB 分块）
 - 文件下载
-- 文件类型校验
-- 文件大小限制
+- 文件类型校验（扩展名白名单）
+- 文件大小限制（默认 100MB）
+- 文件信息查询
+- 安全头（X-Content-Type-Options: nosniff）
 
 ---
 
@@ -94,16 +102,15 @@
 
 | 表名 | 说明 |
 |------|------|
-| users | 用户表 |
-| login_sessions | 登录会话表 |
-| chat_rooms | 聊天室表 |
-| chat_room_members | 聊天室成员表 |
-| chat_room_applications | 聊天室申请表 |
-| user_blocks | 用户黑名单表 |
-| active_sessions | 实时在线会话视图 |
-| message_read_status | 未读消息状态表 |
+| users | 用户表（含角色/活跃状态/最后登录时间） |
+| rooms | 聊天室表 |
+| room_members | 聊天室成员关联表 |
+| messages | 消息表（聊天室 + 私聊统一存放） |
+| attachments | 文件附件表 |
+| private_chats | 私聊会话表 |
 
-> **说明**：所有聊天消息均使用文件存储，不存数据库。数据库仅存储用户、会话、黑名单、未读状态等辅助数据。
+> **当前实现说明**：消息存储于 SQLite 数据库（不是原设计中的 JSONL 文件）。
+> 文件（附件）在 `attachments` 表记录元数据，实际文件落在 `UPLOAD_DIR` 目录。
 
 ### 3.2 详细表结构
 
@@ -111,853 +118,530 @@
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
 | id | INTEGER | PRIMARY KEY AUTOINCREMENT | 用户ID |
-| email | TEXT | UNIQUE NOT NULL | 邮箱，用于注册和登录 |
+| username | VARCHAR(50) | UNIQUE NOT NULL | 用户名，注册必填 |
 | password_hash | TEXT | NOT NULL | 密码哈希 |
-| username | TEXT | UNIQUE NOT NULL | 用户名，登录后可设置 |
-| status | TEXT | NOT NULL DEFAULT 'offline' | 在线状态（online/offline） |
-| avatar_color | TEXT | DEFAULT 'blue' | 头像颜色 |
+| nickname | VARCHAR(50) | NOT NULL | 昵称 |
+| avatar | VARCHAR(255) | DEFAULT '' | 头像 URL |
+| email | VARCHAR(100) | DEFAULT '' | 邮箱（可选） |
+| role | VARCHAR(20) | DEFAULT 'user' | 角色（user/admin） |
+| is_active | BOOLEAN | DEFAULT TRUE | 是否活跃（禁用 = False） |
+| last_login | DATETIME | | 最后登录时间 |
 | created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 更新时间 |
 
 **关联关系**：
 - 一对多 → messages（sender_id）
-- 一对多 → login_sessions（user_id）
 - 多对多 → rooms（通过 room_members 中间表）
-- 一对多 → room_applications（user_id）
-- 一对多 → private_chats（user_id, target_user_id）
-- 一对多 → email_codes（user_id）
+- 一对多 → private_chats（user1_id / user2_id）
+- 一对多 → attachments（sender_id 概念延伸）
 
-#### 3.2.2 login_sessions - 登录会话表
+#### 3.2.2 rooms - 聊天室表
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
-| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 会话ID |
-| user_id | INTEGER | NOT NULL, FK = users.id | 用户ID |
-| token | TEXT | UNIQUE NOT NULL | Token |
-| user_agent | TEXT | | 终端类型（如 Chrome / 微信内置浏览器） |
-| ip_address | TEXT | | 客户端IP地址 |
-| client_name | TEXT | | 客户端自定义名称（如"我的办公PC"），可选 |
-| avatar_color | TEXT | DEFAULT blue | 会话头像颜色 |
-| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 创建时间 |
-| expires_at | DATETIME | NOT NULL | 过期时间 |
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 聊天室 ID |
+| name | VARCHAR(100) | NOT NULL | 聊天室名称 |
+| description | TEXT | DEFAULT '' | 聊天室描述 |
+| type | VARCHAR(20) | DEFAULT 'group' | 类型（group/private） |
+| owner_id | INTEGER | NOT NULL, FK = users.id | 所有者 ID |
+| max_members | INTEGER | DEFAULT 200 | 最大成员数（可用环境变量覆盖默认值） |
+| is_active | BOOLEAN | DEFAULT TRUE | 是否活跃（False = 关闭） |
+| created_at | DATETIME | DEFAULT CURRENT_TIMESTAMP | 创建时间 |
+| updated_at | DATETIME | DEFAULT CURRENT_TIMESTAMP 自动更新 | 更新时间 |
 
 **说明**：
-- 同一用户可在多个终端同时在线，每个会话显示为独立的一行
-- 通过 user_agent 可判断终端类型（pc/mobile）
-- 私聊时按 login_session_id 投递，确保消息推送到对应的终端会话
+- 成员关系通过 `room_members` 关联表维护（user_id, room_id, joined_at）
+- 创建聊天室时自动将创建者加入成员表
+- 成员数上限检查在 `RoomService.join_room` 中使用 count 查询（避免加载全量成员）
 
-#### 3.2.3 chat_rooms - 聊天室表
+**索引**：
+- `(room_id, created_at)` 复合索引（消息按聊天室+时间排序）
+
+#### 3.2.3 room_members - 聊天室成员关联表
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
-| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 聊天室ID |
-| name | TEXT | NOT NULL | 聊天室名称 |
-| description | TEXT | | 聊天室描述 |
-| avatar | TEXT | | 聊天室头像URL |
-| creator_id | INTEGER | NOT NULL, FK = users.id | 创始人ID |
-| max_members | INTEGER | DEFAULT 200 | 最大成员数 |
-| join_type | TEXT | DEFAULT invite | 加入方式: invite(邀请制)/approval(审批制)/open(开放加入) |
-| status | TEXT | DEFAULT active | 状态: active(活跃)/archived(归档)/dismissed(解散) |
-| last_message_at | DATETIME | | 最后一条消息的时间（列表排序用） |
-| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 创建时间 |
-| updated_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 更新时间 |
+| room_id | INTEGER | PRIMARY KEY, FK = rooms.id | 聊天室 ID |
+| user_id | INTEGER | PRIMARY KEY, FK = users.id | 用户 ID |
+| joined_at | DATETIME | DEFAULT CURRENT_TIMESTAMP | 加入时间 |
 
-**说明**：
-- last_message_at 用于聊天室列表按最近活跃排序
-- 成员超出 max_members 后不可再加入
-- dismissed 状态的聊天室对所有成员只读
+**约束**：联合主键 (room_id, user_id)
 
-#### 3.2.4 chat_room_members - 聊天室成员表
+#### 3.2.4 messages - 消息表
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
-| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 成员ID |
-| room_id | INTEGER | NOT NULL, FK = chat_rooms.id | 聊天室ID |
-| user_id | INTEGER | NOT NULL, FK = users.id | 用户ID |
-| role | TEXT | NOT NULL DEFAULT member | 角色(founder/admin/member) |
-| joined_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 加入时间 |
-| invited_by | INTEGER | FK = users.id | 邀请人ID |
-| nickname | TEXT | | 群昵称 |
-| last_read_time | DATETIME | DEFAULT CURRENT_TIMESTAMP | 最后阅读时间，用于未读数计算 |
-
-**约束**：UNIQUE(room_id, user_id) — 同一用户在聊天室中只能有一条成员记录
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 消息 ID |
+| room_id | INTEGER | NULLABLE, FK = rooms.id, indexed | 聊天室 ID（聊天室消息非空） |
+| private_chat_id | INTEGER | NULLABLE, FK = private_chats.id, indexed | 私聊会话 ID（私聊消息非空） |
+| sender_id | INTEGER | NOT NULL, FK = users.id, indexed | 发送者 ID |
+| msg_type | VARCHAR(20) | DEFAULT 'text' | 消息类型：text/image/file/system/notice |
+| content | TEXT | DEFAULT '' | 消息内容 |
+| reply_to | INTEGER | DEFAULT 0 | 回复的消息 ID |
+| is_pinned | BOOLEAN | DEFAULT FALSE, indexed | 是否置顶 |
+| is_deleted | BOOLEAN | DEFAULT FALSE | 是否已删除 |
+| mentions | TEXT | DEFAULT '[]' | 提及的用户 ID JSON 数组 |
+| edit_history | TEXT | DEFAULT '[]' | 编辑历史 JSON 数组 |
+| read_users | TEXT | DEFAULT '[]' | 已读用户 ID JSON 数组 |
+| created_at | DATETIME | DEFAULT CURRENT_TIMESTAMP, indexed | 创建时间 |
+| updated_at | DATETIME | DEFAULT CURRENT_TIMESTAMP 自动更新 | 更新时间 |
 
 **说明**：
-- member 角色不能邀请其他人加入审批制的聊天室
-- last_read_time 用于计算消息未读数
+- 聊天室消息和私聊消息统一存放在本表，通过 `room_id` / `private_chat_id` 区分
+- 复合索引 `(room_id, created_at)` 支持聊天室历史消息的快速查询
+- `is_deleted` 为软删除
 
-#### 3.2.5 chat_room_applications - 聊天室申请表
+#### 3.2.5 attachments - 文件附件表
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
-| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 申请ID |
-| room_id | INTEGER | NOT NULL, FK = chat_rooms.id | 聊天室ID |
-| user_id | INTEGER | NOT NULL, FK = users.id | 申请人ID |
-| status | TEXT | NOT NULL DEFAULT pending | 状态: pending(待审批)/approved(通过)/rejected(拒绝) |
-| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 申请时间 |
-| processed_at | DATETIME | | 处理时间 |
-| handled_by | INTEGER | FK = users.id | 处理人ID |
-| reason | TEXT | | 申请理由或拒绝原因 |
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 附件 ID |
+| message_id | INTEGER | NOT NULL, FK = messages.id | 关联消息 ID |
+| filename | VARCHAR(255) | NOT NULL | 保存的文件名（UUID 化） |
+| original_name | VARCHAR(255) | NOT NULL | 原始文件名 |
+| file_path | VARCHAR(500) | NOT NULL | 相对存储路径 |
+| file_size | INTEGER | DEFAULT 0 | 文件大小（字节） |
+| mime_type | VARCHAR(100) | DEFAULT '' | MIME 类型 |
+| created_at | DATETIME | DEFAULT CURRENT_TIMESTAMP | 上传时间 |
 
-**约束**：UNIQUE(room_id, user_id) — 同一用户对同一聊天室只能有一条未完成的申请
-
-**说明**：
-- 只有 join_type = approval 的聊天室需要审批
-- pending 状态的申请允许用户自行撤销
-- 审批时系统检查是否已达 max_members 上限
-
-
-#### 3.2.6 user_blocks - 用户黑名单表
+#### 3.2.6 private_chats - 私聊会话表
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
-| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 记录ID |
-| blocker_id | INTEGER | NOT NULL, FK = users.id | 拉黑者用户ID |
-| blocked_id | INTEGER | NOT NULL, FK = users.id | 被拉黑用户ID |
-| created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 拉黑时间 |
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 私聊会话 ID |
+| user1_id | INTEGER | NOT NULL, FK = users.id | 用户 1（小 ID） |
+| user2_id | INTEGER | NOT NULL, FK = users.id | 用户 2（大 ID） |
+| created_at | DATETIME | DEFAULT CURRENT_TIMESTAMP | 创建时间 |
+| is_active | BOOLEAN | DEFAULT TRUE | 是否活跃 |
 
-**约束**：UNIQUE(blocker_id, blocked_id) — 不允许重复拉黑
-
-**说明**：
-- 黑名单是单向的：A 拉黑 B 后，B 不能给 A 发私聊
-- 拉黑后双方在聊天室中均可见对方消息
-- 解除拉黑即删除对应记录，恢复私聊能力
-
-#### 3.2.7 active_sessions - 实时在线会话视图
-| 字段名 | 类型 | 约束 | 说明 |
-|--------|------|------|------|
-| session_id | INTEGER | PRIMARY KEY | 会话ID（关联login_sessions.id） |
-| user_id | INTEGER | NOT NULL | 用户ID |
-| username | TEXT | NOT NULL | 用户名 |
-| avatar_color | TEXT | | 头像颜色 |
-| terminal_type | TEXT | | 终端类型（pc / mobile），由user_agent判定 |
-| ip_address | TEXT | | 客户端IP地址 |
-| client_name | TEXT | | 客户端自定义名称 |
-| last_active_at | DATETIME | NOT NULL | 最后活跃时间 |
+**约束**：UNIQUE(user1_id, user2_id) — 两个用户之间只有一个私聊会话
 
 **说明**：
-- 该视图并非物理表，而是由后端实时聚合 `login_sessions` 中 `expires_at > NOW()` 的未过期会话生成
-- 同一用户可在多个终端同时在线，每个会话显示为独立的一行
-- 通过 `ip_address` 区分同一终端类型下的不同设备（如两台PC）
-- `terminal_type` 根据 `user_agent` 判断：包含 "Mobile" 等移动端标识视为 `mobile`，其余视为 `pc`
-- 用户私聊时按 `session_id` 投递，确保消息推送到对应的终端会话
-
-### 3.2.8 message_read_status - 未读消息状态表
-| 字段名 | 类型 | 约束 | 说明 |
-|--------|------|------|------|
-| user_id | INTEGER | NOT NULL, FK, (user_id, room_id) 联合主键 | 用户ID |
-| room_id | INTEGER | NOT NULL, FK, (user_id, room_id) 联合主键 | 聊天室ID |
-| last_read_time | DATETIME | NOT NULL | 最后阅读时间 |
-| updated_at | DATETIME | NOT NULL | 更新时间 |
-
-**说明**：
-- 采用 (user_id, room_id) 联合主键，每用户每聊天室一条记录
-- 通过 last_read_time 与消息的时间戳比对，计算未读消息数
-- 不依赖任何自增ID，避免引用索引表ID的问题
+- 会话创建时自动将两个用户 ID 按大小规范化（小在前），保证唯一约束的一致性
 
 ---
 
-## 4. 聊天文件存储规则
+## 4. 消息与文件存储规则（当前实现）
 
-### 4.1 文件命名规则
+> **设计变更说明**：原 v1.x 设计采用"聊天消息文件化存储"（JSONL 文件 + 文件锁），
+> 实际实现已改为 **消息存储于 SQLite 数据库**、**文件附件存储于本地文件系统**。
+> 这样简化了并发控制（由数据库事务保证），并支持 SQL 级别的搜索/分页/索引。
 
-#### 私聊
-- 格式：`private_{小用户ID}-{大用户ID}.json`
-- 例如用户A（ID=3）与用户B（ID=8）的私聊记录 → `private_3-8.json`
+### 4.1 消息存储
 
-#### 聊天室
-- 格式：`room_{room_id}.json`
-- 例如ID为5的聊天室记录 → `room_5.json`
+- 聊天室消息和私聊消息统一存放在 `messages` 表（见 3.2.4）
+- 通过 `room_id`（聊天室）或 `private_chat_id`（私聊）区分会话类型
+- 排序/分页通过 `created_at` 复合索引完成
+- 消息支持软删除（`is_deleted`）、置顶（`is_pinned`）、提及（`mentions` JSON）、编辑历史（`edit_history` JSON）
 
-#### 文件存储示例
+### 4.2 附件文件存储
+
+#### 目录结构
 ```
-chat_records/
-├── private_1-2.json
-├── private_4-9.json
-└── room_5.json
+{UPLOAD_DIR}/
+├── files/
+│   └── {room_id}/
+│       └── {YYYY}/{MMDD}/
+│           └── {uuid}.{ext}      ← 实际保存的文件（UUID 化，避免路径遍历）
 ```
 
-### 4.2 文件格式
-- 每行一条JSON记录（JSONL格式）
-- 每条记录的字段：
+#### 文件命名规则
+- 实际文件名：`{uuid4-hex}.{ext}`（例如 `a3f8c1e2...9f0d.png`）
+- `ext` 来自原始文件扩展名的小写形式，且必须在 `ALLOWED_EXTENSIONS` 白名单内
+- 原始文件名（用户可控）保存在 `attachments.original_name` 字段，不参与文件系统路径
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| msg_id | string | 消息唯一ID，格式 `{sender_id}_{timestamp_ms}` |
-| sender_id | number | 发送者用户ID |
-| sender_name | string | 发送者用户名 |
-| content | string | 消息内容（文本消息） |
-| timestamp | string | ISO 8601格式时间戳 |
-| msg_type | string | 消息类型：text / file / image |
-| file_name | string | 文件名（当msg_type为file或image时） |
-| file_size | number | 文件大小（字节，当msg_type为file或image时） |
+#### 文件元数据
+文件上传成功后创建一条 `attachments` 记录，包含：
+- `message_id`：关联的消息 ID（会自动创建一条 `msg_type=file` 的系统消息）
+- `filename`：UUID 化文件名
+- `original_name`：原始文件名
+- `file_path`：相对 UPLOAD_DIR 的路径（如 `files/1/2026/1124/uuid.jpg`）
+- `file_size` / `mime_type`：大小与 MIME 类型
 
-#### 示例记录
-`{`"msg_id"`: `"3_1743782400123"`, `"sender_id"`: 3, `"sender_name"`: `"userA"`, `"content"`: `"你好！"`, `"timestamp"`: `"2025-04-04T12:00:00.123Z"`, `"msg_type"`: `"text"`}`
-`{`"msg_id"`: `"5_1743782500456"`, `"sender_id"`: 5, `"sender_name"`: `"userB"`, `"content"`: `"收到"`, `"timestamp"`: `"2025-04-04T12:01:40.456Z"`, `"msg_type"`: `"text"`}`
+### 4.3 并发控制
 
-### 4.3 核心设计理念
-
-1. **文件化存储**：不使用数据库存储消息，完全依赖文件系统
-2. **简化架构**：避免消息数据库的高并发写入压力，适合内网低并发场景
-3. **易于维护**：可直接查看和备份文件，运维简单
-4. **单文件设计**：每个聊天会话一个文件，写入时追加，读取时按行解析
-5. **消息ID策略**：`{sender_id}_{timestamp_ms}` 复合结构，天然记录发送者身份与时间戳，排序依赖文件中行的物理追加顺序，兼顾发送者可追溯性
-
-> 注意：同一毫秒内同一用户发送多条消息的概率极低，可忽略冲突风险。消息的全局排序依据文件中行的物理追加顺序（后追加的行即较新的消息）。
-
-### 4.4 并发写入保护
-
-#### 4.4.1 文件锁实现示例（Python）
-
-> **说明**：以下实现同时兼容 Linux（fcntl）和 Windows（portalocker），
-> 使用非阻塞模式+重试机制（最多3次，间隔100ms），与失败处理策略保持一致。
-
-`python
-import logging
-import os
-
-logging.basicConfig(level=logging.INFO)
-import time
-
-def write_message(file_path, message, max_retries=3, retry_interval=0.1):
-    """向聊天文件追加消息，使用文件锁防止并发写入冲突。
-    
-    参数:
-        file_path: 聊天文件路径
-        message: 待写入的消息文本
-        max_retries: 最大重试次数（默认3次）
-        retry_interval: 重试间隔秒数（默认100ms）
-        
-    返回:
-        True 写入成功，False 超过重试次数后仍无法获取锁
-        
-    异常:
-        非锁相关的 IO 异常会直接向上抛出
-    """
-    # Linux / macOS 使用 fcntl.flock
-    if os.name == 'posix':
-        import fcntl
-        for attempt in range(max_retries):
-            try:
-                with open(file_path, 'a') as f:
-                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    try:
-                        f.write(message + '\\n')
-                        f.flush()
-                        return True
-                    finally:
-                        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-            except BlockingIOError:
-                if attempt == max_retries - 1:
-                    logging.error('写入文件 %s 失败：超过最大重试次数（%d 次）仍无法获取文件锁', file_path, max_retries)
-                    return False
-                time.sleep(retry_interval)
-    # Windows 使用 portalocker 库（需先安装：pip install portalocker）
-    else:
-        import portalocker
-        for attempt in range(max_retries):
-            try:
-                with open(file_path, 'a') as f:
-                    portalocker.lock(f, portalocker.LOCK_EX | portalocker.LOCK_NB)
-                    try:
-                        f.write(message + '\\n')
-                        f.flush()
-                        return True
-                    finally:
-                        portalocker.unlock(f)
-            except portalocker.LockException:
-                if attempt == max_retries - 1:
-                    logging.error('写入文件 %s 失败：超过最大重试次数（%d 次）仍无法获取文件锁', file_path, max_retries)
-                    return False
-                time.sleep(retry_interval)
-`
-
-> **注意**：Windows 环境下需要先安装 portalocker：pip install portalocker
+消息写入与读取由 SQLite + SQLAlchemy 事务保证原子性，无需额外文件锁。
+附件文件写入采用 1MB 分块流式写入，避免大文件一次性读入内存。
 
 ## 5. API接口设计
 
-### 5.1 用户模块
+> 以下为当前实际实现的 API 接口清单（由 OpenAPI schema 生成）。
+> 原 v1.x 中描述的部分接口（邮箱验证码、Token 刷新、入群审批、导出聊天记录、私聊 REST 历史查询等）
+> 在当前实现中未提供或已改为 WebSocket 方式，已在相应位置标注。
+
+### 5.1 认证模块
 
 #### 5.1.1 注册
 - URL: POST /api/auth/register
-- 请求体: { email, password, username? }
-- 响应: { user_id, email, username }
+- 认证: 无需
+- 请求体: { username, password, nickname?, email?, avatar? }
+- 响应 (201): { access_token, expires_in, user: UserResponse }
+- 说明: 注册成功后直接返回 JWT Token
 
 #### 5.1.2 登录
 - URL: POST /api/auth/login
-- 请求体: { email, password }
-- 响应: { token, user_id, email, username }
+- 认证: 无需
+- 请求体: { username?, email?, password }
+- 响应: { access_token, expires_in, user: UserResponse }
+- 说明: 支持用户名或邮箱登录
 
-#### 5.1.3 发送验证码
-- URL: POST /api/auth/send_code
-- 请求体: { email }
-- 响应: { message }
-
-#### 5.1.4 验证码登录
-- URL: POST /api/auth/login_code
-- 请求体: { email, code }
-- 响应: { token, user_id, email, username }
-
-#### 5.1.5 刷新Token
-- URL: POST /api/auth/refresh
+#### 5.1.3 获取当前用户
+- URL: GET /api/auth/me
 - 请求头: Authorization: Bearer {token}
-- 响应: { token }
+- 响应: UserResponse
 
-#### 5.1.6 登出
-- URL: POST /api/auth/logout
+#### 5.1.4 更新当前用户
+- URL: PUT /api/auth/me
 - 请求头: Authorization: Bearer {token}
-- 响应: { message }
+- 请求体: UserUpdate（可更新 nickname / email / avatar / password）
+- 响应: UserResponse
 
-
-#### 5.1.7 拉黑用户
-- URL: POST /api/users/{target_user_id}/block
-- 请求头: Authorization: Bearer {token}
-- 响应: { message, blocked_id, created_at }
-- 说明: 将指定用户加入黑名单，拉黑后不再接收对方的私聊消息
-
-#### 5.1.8 取消拉黑
-- URL: DELETE /api/users/{target_user_id}/block
-- 请求头: Authorization: Bearer {token}
-- 响应: { message }
-- 说明: 将指定用户从黑名单中移除
-
-#### 5.1.9 获取黑名单列表
-- URL: GET /api/users/me/blocks
-- 请求头: Authorization: Bearer {token}
-- 响应: { total, blocks: [{ blocked_id, username, blocked_at }] }
-- 说明: 分页返回当前用户的黑名单列表，按拉黑时间倒序
 ### 5.2 聊天室模块
 
-#### 5.2.1 创建聊天室
+#### 5.2.1 聊天室列表
+- URL: GET /api/rooms
+- 请求头: Authorization: Bearer {token}
+- 参数: skip?=0, limit?=50
+- 响应: [RoomResponse]
+
+#### 5.2.2 创建聊天室
 - URL: POST /api/rooms
 - 请求头: Authorization: Bearer {token}
-- 请求体: { name }
-- 响应: { room_id, name, created_at }
+- 请求体: { name, description?, type?, max_members? }
+- 响应 (201): RoomResponse
+- 说明: 创建者自动加入成员表
 
-#### 5.2.2 解散聊天室
-- URL: DELETE /api/rooms/{room_id}
+#### 5.2.3 获取聊天室详情
+- URL: GET /api/rooms/{room_id}
 - 请求头: Authorization: Bearer {token}
-- 响应: { message }
+- 响应: RoomResponse
 
-#### 5.2.3 申请加入
-- URL: POST /api/rooms/{room_id}/apply
+#### 5.2.4 更新聊天室
+- URL: PUT /api/rooms/{room_id}
 - 请求头: Authorization: Bearer {token}
-- 响应: { application_id, status }
+- 请求体: { name?, description?, max_members?, is_active? }
+- 响应: RoomResponse
+- 说明: 仅房间所有者或管理员可修改
 
-#### 5.2.4 审批加入
-- URL: POST /api/rooms/{room_id}/applications/{application_id}
+#### 5.2.5 加入聊天室
+- URL: POST /api/rooms/{room_id}/join
 - 请求头: Authorization: Bearer {token}
-- 请求体: { action } (approve/reject)
-- 响应: { message }
+- 响应: { message: "加入成功" }
+- 说明: 已满员返回 400
 
-#### 5.2.5 获取我的入群申请
-- URL: GET /api/applications/mine
+#### 5.2.6 退出聊天室
+- URL: POST /api/rooms/{room_id}/leave
 - 请求头: Authorization: Bearer {token}
-- 参数: status? (pending/approved/rejected)
-- 响应: { total, applications: [...] }
-- 说明: 查看当前用户发送的所有入群申请，支持按状态过滤
-
-#### 5.2.6 获取房间待审核申请数量
-- URL: GET /api/rooms/{room_id}/applications/pending-count
-- 请求头: Authorization: Bearer {token}
-- 响应: { room_id, pending_count }
-- 说明: 房间主人或管理员查看该房间的待审核申请数量
+- 响应: { message: "退出成功" }
+- 说明: 房间所有者不能退出（需先转让/删除）
 
 #### 5.2.7 获取成员列表
 - URL: GET /api/rooms/{room_id}/members
 - 请求头: Authorization: Bearer {token}
-- 响应: { members: [...] }
+- 响应: [RoomMemberResponse]
 
-#### 5.2.8 获取聊天室历史消息
-- URL: GET /api/rooms/{room_id}/messages
+### 5.3 消息模块
+
+#### 5.3.1 发送消息
+- URL: POST /api/messages
 - 请求头: Authorization: Bearer {token}
-- 参数（三选一，互斥）:
-  - `days`: 按天数查询，默认2天，可传任意正整数；最大范围为 retention_days（当前2天）
-  - `start_time&end_time`: 按精确时间范围查询，格式为 `YYYY-MM-DD HH:mm:ss` 或 Unix 时间戳（秒）
-  - 不传：默认返回最近2天的消息
-- 约束: start_time 和 end_time 必须同时传入；时间范围不得超出 retention_days 设置的保留期
-- 响应: { messages: [...] }
-- 说明: 前端UI默认展示2天。支持按天数或精确时间范围查询保留期内的历史记录。
+- 请求体: { room_id, msg_type?, content?, reply_to? }
+- 响应 (201): MessageResponse
+- 说明: 要求当前用户是该聊天室成员
 
-#### 5.2.9 导出聊天室聊天记录
-- URL: GET /api/rooms/{room_id}/export
+#### 5.3.2 获取聊天室历史消息
+- URL: GET /api/messages/room/{room_id}
 - 请求头: Authorization: Bearer {token}
-- 响应: 文件下载（.txt格式）
+- 参数: skip?=0, limit?=100
+- 响应: [MessageResponse]
 
-### 5.3 私聊模块
-
-#### 5.3.1 发起/获取私聊
-- URL: GET /api/private/{target_user_id}
+#### 5.3.3 搜索消息
+- URL: GET /api/messages/search
 - 请求头: Authorization: Bearer {token}
-- 响应: { chat_file_path, messages? }
+- 参数: room_id (required), keyword?, sender_id?, msg_type?, page?=1, page_size?=50
+- 响应: [MessageResponse]
 
-#### 5.3.2 获取私聊历史消息
-- URL: GET /api/private/{target_user_id}/messages
+#### 5.3.4 删除消息
+- URL: DELETE /api/messages/{message_id}
 - 请求头: Authorization: Bearer {token}
-- 参数: days? (默认2天，可传任意正整数；最大范围为 retention_days 保留天数)
-- 响应: { messages: [...] }
+- 响应: { message: "删除成功" }
+- 说明: 发送者本人或管理员可删除（软删除）
 
-#### 5.3.3 导出私聊聊天记录
-- URL: GET /api/private/{target_user_id}/export
+#### 5.3.5 置顶/取消置顶消息
+- URL: POST /api/messages/{message_id}/pin
 - 请求头: Authorization: Bearer {token}
-- 响应: 文件下载（.txt格式）
+- 响应: { message: "操作成功" }
+- 说明: 聊天室所有者或管理员可操作
 
-#### 5.3.4 私聊实时通信（WebSocket）
-- **连接入口**: 统一使用 WS /ws?token={token} 建立连接，认证后分配私聊通道
-- **私聊通道隔离**: 服务端根据用户ID维护独立的私聊会话列表，仅向会话双方推送消息
-- **私聊专用事件类型**:
-  - private_message — 发送/接收私聊消息（参考 5.4.3 节）
-  - private_typing — 输入状态通知: { type: "private_typing", target_user_id, status: "typing"|"idle" }
-  - private_read — 已读回执: { type: "private_read", sender_id, last_read_message_id }
-  - private_online — 在线状态推送: { type: "private_online", target_user_id, online: true|false }
-- **消息同步机制**:
-  - 用户上线后自动拉取离线期间未读私聊消息
-  - 消息送达确认（ACK）机制：客户端收到消息后响应 { type: "message_ack", message_id }
-  - 消息队列：服务端暂存离线消息，用户上线后按时间顺序推送
-- **连接管理**:
-  - 心跳: 客户端每30秒发送 { type: "ping" }，服务端回复 { type: "pong" }
-  - 重连: 客户端断线后自动重连，携带 last_message_id 参数恢复消息同步
-
-### 5.4 消息模块（WebSocket）
-
-#### 5.4.1 WebSocket连接
-- URL: WS /ws?token={token}
-
-#### 5.4.2 发送聊天室消息
-- **请求**:
-  ```json
-  {
-    "type": "room_message",
-    "room_id": "房间ID",
-    "content": "消息内容",
-    "msg_type": "text",
-    "file_id": "文件ID",
-    "file_name": "文件名",
-    "file_size": 1024,
-    "file_url": "文件访问URL"
-  }
-  ```
-  - 说明: msg_type 取值为 text | file | image，默认为 text；msg_type 为 file/image 时需附带文件相关字段
-- **响应**: { type: "message_sent", message_id }
-
-#### 5.4.3 发送私聊消息
-- **请求**:
-  ```json
-  {
-    "type": "private_message",
-    "target_user_id": "目标用户ID",
-    "content": "消息内容",
-    "msg_type": "text",
-    "file_id": "文件ID",
-    "file_name": "文件名",
-    "file_size": 1024,
-    "file_url": "文件访问URL"
-  }
-  ```
-  - 说明: msg_type 取值为 text | file | image，默认为 text；msg_type 为 file/image 时需附带文件相关字段
-- 黑名单拦截: 若目标用户已将当前用户拉黑，发送私聊消息时将返回错误码 3003
-- **响应**: { type: "message_sent", message_id }
-
-
-#### 5.4.4 撤回聊天室消息
-- 请求: { type: recall_room_message, room_id, message_id }
-- 响应: { type: message_recalled, room_id, message_id, recalled_by, original_sender }
-- 说明: 消息发送后 2 分钟内可撤回，撤回后在聊天室显示为"消息已被撤回"
-
-#### 5.4.5 删除聊天室消息（管理员）
-- 请求: { type: delete_room_message, room_id, message_id }
-- 响应: { type: message_deleted, room_id, message_id, deleted_by }
-- 说明: 仅聊天室管理员或系统管理员可删除消息，删除后对所有人不可见
-
-#### 5.4.6 撤回私聊消息
-- 请求: { type: recall_private_message, target_user_id, message_id }
-- 响应: { type: private_message_recalled, target_user_id, message_id, recalled_by }
-- 说明: 同聊天室撤回规则（2分钟内）
-
-#### 5.4.7 删除私聊消息（单侧删除）
-- 请求: { type: delete_private_message, target_user_id, message_id, side }
-- 响应: { type: private_message_deleted, target_user_id, message_id, deleted_by }
-- 说明: side = own 仅删除自己的视图（对方仍可见）；side = both 双侧删除（需双方同意）
-
-### 5.5 文件模块
-
-#### 5.5.1 上传聊天室文件
-- URL: POST /api/rooms/{room_id}/files
+#### 5.3.6 上传文件
+- URL: POST /api/messages/upload
 - 请求头: Authorization: Bearer {token}
-- 请求体: multipart/form-data (file)
-- 响应: { file_id, file_name, file_size, mime_type }
+- 请求体: multipart/form-data (file, room_id)
+- 响应: { message: "上传成功", file: original_name }
+- 说明: 流式写入（1MB 分块），需为聊天室成员
 
-#### 5.5.2 下载文件
-- URL: GET /api/files/{file_id}
+#### 5.3.7 获取文件信息
+- URL: GET /api/messages/files/{attachment_id}/info
 - 请求头: Authorization: Bearer {token}
-- 响应: 文件二进制数据
-#### 5.5.3 上传私聊文件
-- URL: POST /api/private/files
+- 响应: { id, original_name, file_size, mime_type, file_path, exists }
+
+#### 5.3.8 下载文件
+- URL: GET /api/messages/files/{attachment_id}/download
 - 请求头: Authorization: Bearer {token}
-- 请求体: multipart/form-data
-  - file: 文件数据
-  - target_user_id: 目标用户ID
-- 响应: { file_url, file_name, file_size, uploaded_at }
-- 说明: 私聊文件上传后返回文件URL，发送私聊消息时引用该URL即可
+- 响应: 文件二进制 (attachment)
+- 说明: 响应带 X-Content-Type-Options: nosniff 安全头
 
+### 5.4 管理员模块
 
----
+#### 5.4.1 用户列表
+- URL: GET /api/admin/users
+- 请求头: Authorization: Bearer {token (admin)}
+- 参数: skip?=0, limit?=100, keyword?
+- 响应: [UserResponse]
 
+#### 5.4.2 用户状态切换
+- URL: PUT /api/admin/users/{user_id}/status
+- 请求头: Authorization: Bearer {token (admin)}
+- 响应: UserResponse
+- 说明: 切换 is_active（启用/禁用），不能操作其他管理员或自己
 
+#### 5.4.3 聊天室列表（全量）
+- URL: GET /api/admin/rooms
+- 请求头: Authorization: Bearer {token (admin)}
+- 参数: skip?=0, limit?=100
+- 响应: [RoomResponse]
 
-#### 5.4.8 系统消息（System Notice）
-系统消息由服务端主动推送，用于通知用户聊天记录的保留/清理策略，不属于用户发送的聊天消息。
+#### 5.4.4 聊天室状态切换
+- URL: PUT /api/admin/rooms/{room_id}/status
+- 请求头: Authorization: Bearer {token (admin)}
+- 响应: RoomResponse
+- 说明: 切换 is_active（关闭/恢复）
 
-- **系统消息格式**：
-  ```json
-  {
-    "type": "system_notice",
-    "sub_type": "retention_warning" | "cleanup_notification",
-    "chat_type": "private" | "room",
-    "chat_id": "会话ID（对方用户ID或房间ID）",
-    "chat_name": "会话名称",
-    "content": "消息正文",
-    "retention_days": 2,
-    "expires_at": "过期时间ISO格式时间戳"
-  }
-  ```
+### 5.5 系统
 
-- **消息类型说明**：
-  - `retention_warning` — 聊天记录即将过期提醒（过期前提醒）
-  - `cleanup_notification` — 聊天记录已清理通知（过期后自动发送）
+#### 5.5.1 健康检查
+- URL: GET /api/health
+- 认证: 无需
+- 响应: { status: "ok", version }
 
-- **触发时机**：
-  - 用户打开聊天窗口时，若距离过期不足1天，自动推送 `retention_warning`
-  - 聊天记录被清理后，用户再次打开该会话时，自动推送 `cleanup_notification`
-  - 每日定时任务扫描即将过期的会话，向活跃用户推送到期提醒
+### 5.6 WebSocket 接口
 
-- **客户端处理**：
-  - 系统消息在聊天窗口中显示，不写入聊天记录文件
-  - 使用特殊样式（如灰色底色+图标 🕐/🗑️）与普通消息区分
-  - 不参与消息计数/未读标记
-  - **无需用户手动确认**：不设确认/关闭按钮，用户看完后自动标记为已读即可
-  - **已读标记机制（方案A）**：
-    - 用户打开聊天窗口时，前端自动获取该会话的最新系统消息列表
-    - 服务端检测到用户进入会话（通过调用 GET /api/rooms/{room_id}/messages 或 GET /api/private/{target_user_id}/messages 接口），自动将当前会话中所有未读的系统消息标记为已读
-    - 实现方式：更新 message_read_status 表的 last_read_time，系统消息的时间戳早于 last_read_time 即为已读
-    - 前端无需额外请求，已读状态随聊天记录拉取一同更新
-    - 不显示单独的已读/未读状态图标（系统消息本身不参与未读计数）
+#### 5.6.1 聊天室 WebSocket
+- URL: WS /ws/room/{room_id}?token={token}
+- 说明: 实时接收/发送聊天室消息、心跳、在线人数等
 
-### 5.6 消息搜索模块
+#### 5.6.2 私聊 WebSocket
+- URL: WS /ws/private/{private_chat_id}?token={token}
+- 说明: 实时接收/发送私聊消息、心跳
 
-#### 5.6.1 搜索聊天室消息
-- URL: GET /api/rooms/{room_id}/messages/search?q={keyword}&page={page}&size={size}
-- 请求头: Authorization: Bearer {token}
-- 响应: { total, page, size, results: [{ message_id, sender_id, sender_name, content, timestamp }] }
-- 说明: 支持按关键词搜索聊天室历史消息，分页返回
+#### 5.6.3 兼容旧版 WebSocket
+- URL: WS /ws/{room_id}?token={token}
+- 说明: 旧版前端兼容路径，行为与 5.6.1 一致
 
-#### 5.6.2 搜索私聊消息
-- URL: GET /api/private/{target_user_id}/messages/search?q={keyword}&page={page}&size={size}
-- 请求头: Authorization: Bearer {token}
-- 响应: { total, page, size, results: [{ message_id, sender_id, sender_name, content, timestamp }] }
-- 说明: 支持按关键词搜索与指定用户的私聊历史消息
+#### WebSocket 消息类型
 
-#### 5.6.3 全局搜索（用户自己的所有消息）
-- URL: GET /api/messages/search?q={keyword}&scope={scope}&page={page}&size={size}
-- 请求头: Authorization: Bearer {token}
-- 响应: { total, page, size, results: [{ message_id, room_id?, target_user_id?, sender_id, content, timestamp, source_type }] }
-- 请求参数:
-  - scope: "all"（全部）| "room"（仅聊天室）| "private"（仅私聊）
-  - source_type: 返回结果中标识该消息来自聊天室还是私聊
-- 说明: 在当前用户参与的所有聊天室和私聊中搜索匹配的消息
-
-#### 5.6.4 搜索建议（自动补全）
-- URL: GET /api/messages/search/suggest?q={prefix}
-- 请求头: Authorization: Bearer {token}
-- 响应: { suggestions: [{ text, count }] }
-- 说明: 根据输入前缀返回热门搜索建议，帮助用户快速补全搜索词
+| type | 方向 | 说明 |
+|------|------|------|
+| `ping` | C→S | 心跳请求，服务端返回 `pong` |
+| `pong` | C→S | 客户端心跳确认 |
+| `typing` | C→S | 输入中状态通知（广播给房间） |
+| `stop_typing` | C→S | 停止输入通知 |
+| `read` | C→S | 已读回执 |
+| `new_message` | S→C | 新消息广播（含聊天室/私聊） |
+| `private_message` | C→S | 私聊消息别名（兼容旧版） |
+| `edit_message` | C→S | 编辑消息 |
+| `delete_message` | C→S | 删除消息 |
+| `pin_message` | C→S | 置顶/取消置顶 |
+| `join_room` | C→S | 加入房间通知 |
+| `leave_room` | C→S | 离开房间通知 |
+| `message_deleted` | S→C | 消息已删除广播 |
+| `message_pinned` | S→C | 消息已置顶广播 |
+| `connected` | S→C | 连接成功欢迎消息 |
+| `error` | S→C | 错误消息 |
 
 ## 6. 错误码设计
 
-### 6.1 HTTP状态码
+### 6.1 HTTP 状态码
 
 | 状态码 | 说明 |
 |--------|------|
 | 200 | 成功 |
 | 201 | 创建成功 |
-| 400 | 请求参数错误 |
-| 401 | 未认证 |
+| 400 | 请求参数错误 / 业务逻辑错误 |
+| 401 | 未认证 / Token 无效 |
 | 403 | 无权限 |
 | 404 | 资源不存在 |
-| 422 | 数据验证失败 |
+| 422 | Pydantic 数据验证失败 |
 | 500 | 服务器内部错误 |
 
-### 6.2 业务错误码
+### 6.2 业务错误码（服务层 error_code）
 
-| 错误码 | 说明 |
-|--------|------|
-| 1001 | 邮箱格式错误 |
-| 1002 | 邮箱已注册 |
-| 1003 | 邮箱未注册 |
-| 1004 | 邮箱或密码错误 |
-| 1005 | 验证码错误或已过期 |
-| 1006 | 验证码已使用 |
-| 1007 | Token已过期 |
-| 1008 | 无效的Token |
-| 1009 | 非企业邮箱 |
-| 2001 | 聊天室不存在或已解散 |
-| 2002 | 已经是聊天室成员 |
-| 2003 | 申请已提交，待审批 |
-| 2004 | 不是聊天室成员 |
-| 2005 | 不是聊天室成员，无法查看 |
-| 2006 | 只有创始人可以解散 |
-| 2007 | 只有创始人可以审批 |
-| 3001 | 接收者不存在 |
-| 4001 | 文件类型不支持 |
-| 4002 | 文件大小超过限制 |
-| 2008 | 聊天室名称已存在（创建重名） |
-| 2009 | 聊天室申请已被处理（重复审批） |
-| 3002 | 私聊目标用户不存在 |
-| 5001 | 消息发送失败（文件I/O错误） |
-| 3003 | 消息发送失败（已被对方拉黑） |
+当前实现通过 Services 层抛出 `ServiceError(message, error_code)`，
+由 API 层转换为 HTTP 状态码（通常 4xx）。
+
+| 模块 | 错误码 | 说明 | HTTP 状态 |
+|------|--------|------|-----------|
+| 认证 | `AUTH_001` | 用户名已存在 / 邮箱已注册 / 注册失败 | 400 |
+| 认证 | `AUTH_002` | 用户名/邮箱或密码错误 | 401 |
+| 聊天室 | `ROOM_001` | 无权创建聊天室 | 400 |
+| 聊天室 | `ROOM_002` | 聊天室不存在或已关闭 | 404 |
+| 聊天室 | `ROOM_003` | 不是聊天室成员 / 无权修改 | 403 |
+| 聊天室 | `ROOM_004` | 聊天室人数已满 | 400 |
+| 聊天室 | `ROOM_005` | 群主不能退出 / 不能移除群主 | 400 |
+| 聊天室 | `ROOM_006` | 用户不存在 | 400 |
+| 消息 | `MSG_001` | 聊天室不存在或已关闭 | 404 |
+| 消息 | `MSG_002` | 不是该聊天室成员 / 私聊参与者校验失败 | 403 |
+| 消息 | `MSG_003` | 消息不存在 | 404 |
+| 消息 | `MSG_004` | 无权删除/置顶消息 | 403 |
+| 消息 | `MSG_005` | 私聊会话不存在 / 必须指定聊天室或私聊 | 400 |
+| 文件 | `FILE_001` | 聊天室不存在或已关闭 | 404 |
+| 文件 | `FILE_002` | 不是聊天室成员 / 无权访问文件 | 403 |
+| 文件 | `FILE_003` | 不支持的文件类型 | 400 |
+| 文件 | `FILE_004` | 文件大小超出限制 | 400 |
+| 文件 | `FILE_005` | 文件不存在 | 404 |
+| 管理 | `ADMIN_001` | 需要管理员权限 | 403 |
+| 管理 | `ADMIN_002` | 用户不存在 / 操作失败 | 404 |
+| 管理 | `ADMIN_003` | 不能操作其他管理员 / 不能修改自己 | 403 |
+| 管理 | `ADMIN_004` | 无效的角色类型 | 400 |
+| 管理 | `ADMIN_005` | 聊天室不存在 | 404 |
+| 管理 | `ADMIN_006` | 该用户不在聊天室中 | 400 |
+| 管理 | `ADMIN_007` | 不能移除群主 | 400 |
 
 ---
 
 ## 7. 安全设计
 
 ### 7.1 认证与授权
-- 密码使用bcrypt加密存储
-- JWT Token认证，采用 Access Token + Refresh Token 双Token机制
-  - Access Token：有效期2小时，用于API请求认证
-  - Refresh Token：有效期7天，用于获取新的 Access Token
-- 无感刷新流程：
-  1. 客户端在检测到 Access Token 即将过期（剩余5分钟）时，自动调用 POST /api/auth/refresh 获取新 Token
-  2. 后端验证 Refresh Token 有效性后，返回新的 Access Token
-  3. 若 Refresh Token 过期（7天未活跃），用户需重新登录
-- WebSocket连接验证Token
+
+- 密码使用 bcrypt 哈希存储（`passlib[bcrypt]`）
+- 单 JWT Token 认证（HS256 + SECRET_KEY），默认 30 分钟过期
+- `SECRET_KEY` 可通过环境变量注入（生产环境必须设置，默认值仅用于开发）
+- WebSocket 连接通过 token query parameter 验证
 
 ### 7.2 输入校验
-- 邮箱：必须以 @chinaunicom.cn 结尾
-- 密码：6-20字符
-- 用户名：可选，1-50字符
-- 聊天室名称：1-50字符
-- 消息内容：最大5000字符
+
+- 用户名：必填，最长 50 字符
+- 昵称：必填，最长 50 字符（`UserCreate.nickname` 支持 `max_length`）
+- 邮箱：可选，`EmailStr` 校验（需要 `email-validator`）
+- 密码：注册时必填，长度校验在 schema 中约束
+- 聊天室名称：1-100 字符
+- 消息内容：文本消息
+- 分页参数：`limit` 有最大值约束（如消息 `le=200`）
 
 ### 7.3 文件安全
-- 文件类型白名单校验
-- 文件大小限制50MB
-- 文件名UUID化防路径遍历
-- 上传目录与聊天记录目录隔离
-- 聊天文件目录与上传目录隔离
 
-### 7.4 终端识别
-- 通过 User-Agent 识别终端类型（web/android/ios）
-- 存入登录会话表用于审计
+- 扩展名白名单校验（`ALLOWED_EXTENSIONS`），已排除浏览器可渲染类型（svg/html/js/py 等）
+- 文件大小限制：默认 100MB（`MAX_UPLOAD_SIZE`，可用环境变量覆盖）
+- 文件名 UUID 化（`{uuid}.{ext}`），防路径遍历
+- 流式写入（1MB 分块），避免大文件 OOM
+- 下载响应带 `X-Content-Type-Options: nosniff` 安全头
+- `FileService.get_file_url` 校验聊天室成员/管理员权限后才返回文件信息
 
----
+### 7.4 中间件
 
-## 8. 聊天交互过程
+- 请求日志中间件：记录请求日志
+- 全局异常中间件：将自定义业务异常兜底为 4xx
+- 速率限制中间件：内存实现（60/min 默认，10/min 认证接口），定期清理 `_records`
+
+### 7.5 部署注意事项
+
+- 多实例/多进程部署时，内存版速率限制不共享 → 生产建议使用 Redis 等共享存储
+- 静态文件 `/static` 仅挂载 `UPLOAD_DIR`，且扩展名白名单已排除可执行/可渲染文件
+
+## 8. 聊天交互过程（当前实现）
+
+> 消息存储于 SQLite 数据库，交互流程基于 REST API + WebSocket，不再使用文件存储。
 
 ### 8.1 聊天室消息流程
 
-`
-用户A                                    聊天室成员
-  |                                           |
-  |-------- 发送消息 ----------------------->|
-  |     (验证成员资格)                         |
-  |     (写入 room_{room_id}.json)            |
-  |<------ 消息发送成功 --------------------|
-  |         (WebSocket广播)                  |
-  |<------ 收到新消息通知 -------------------|
-`
+```
+发送者 (REST / WS)                    FastAPI 服务                         聊天室成员
+     |                                      |                                    |
+     |--- POST /api/messages              -->|                                    |
+     |--- WS new_message (也可走 WS)       -->|                                    |
+     |                                      |--- 1. 验证聊天室成员资格              |
+     |                                      |--- 2. 写入 messages 表               |
+     |                                      |--- 3. (WS) broadcast new_message --> | 
+     |<--- 201 MessageResponse            ---|                                    |
+```
 
 ### 8.2 私聊消息流程
 
-`
-用户A                                      用户B
-  |                                           |
-  |-------- 发送私聊消息 -------------------->|
-  |     (写入 {min}_{max}.json)               |
-  |<------ 消息发送成功 --------------------|
-  |         (WebSocket推送)                  |
-  |<------ 收到新消息通知 -------------------|
-`
+```
+发送者 (WS)                        FastAPI 服务                           接收者
+     |                                      |                                    |
+     |--- WS private_message             -->|                                    |
+     |                                      |--- 1. 验证私聊参与者                 |
+     |                                      |--- 2. 创建/复用 private_chat         |
+     |                                      |--- 3. 写入 messages 表               |
+     |                                      |--- 4. WS push new_message      --> |
+     |<--- 消息已写入                    ---|                                    |
+```
 
 ### 8.3 查看历史消息
 
-`
-用户打开聊天室/私聊
+```
+用户打开聊天室
         │
         ▼
-定位对应的聊天文件
+GET /api/messages/room/{room_id}?skip=&limit=
         │
         ▼
-从文件尾部倒序读取（优先读取最新消息）
+SQL 查询：SELECT * FROM messages WHERE room_id=? AND is_deleted=0
+        ORDER BY created_at DESC LIMIT ? OFFSET ?
         │
         ▼
-按时间过滤（默认最近2天），满足后停止读取
+SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
         │
         ▼
-返回消息列表给客户端
-`
+返回 [MessageResponse]
+```
 
 #### 性能说明
 
-> 文件采用追加写入设计，**最新消息始终位于文件尾部**。读取时从文件末尾向前逐行解析，
-> 按 msg_id 中的时间戳过滤出最近2天的消息即停止，不需要扫描整个文件。
-> 对于内网低并发场景，此方案可在不引入额外索引结构的前提下，
-> 将每次查询的读取量控制在"最近2天产生的消息行数"级别，性能可接受。
-> 
-> 若未来单聊天室消息量极大（如超10万行/日），可考虑按月分文件存储以进一步提升效率。
-
-### 8.4 导出聊天记录
-
-#### 8.4.1 导出格式定义
-导出的 .txt 文件采用以下格式：
-- 每条消息占一行
-- 格式：[时间] 发送者: 消息内容
-- 文件消息显示为：[时间] 发送者: [文件] 文件名 (大小)
-- 时间格式：YYYY-MM-DD HH:MM:SS
-- 编码：UTF-8
-- 换行符：CRLF
-
-导出文件头部声明：
-[code]
-此文件由用户于YYYY-MM-DD HH:MM:SS导出，服务器不保留历史记录
-[/code]
-
-导出示例：
-[code]
-[2026-11-10 14:30:00] 张三: 大家好！
-[2026-11-10 14:31:20] 李四: 你好！
-[2026-11-10 14:32:15] 张三: [文件] 报告.pdf (204800 bytes)
-[/code]
-
-#### 8.4.2 导出流程
-
-`
-用户点击\导出聊天记录\
-        │
-        ▼
-读取对应的聊天文件（全部内容）
-        │
-        ▼
-在导出的 .txt 文件首行写入声明："此文件由用户于{导出时间}导出，服务器不保留历史记录"
-生成 .txt 文件下载
-        │
-        ▼
-客户端保存到本地
-`
+- 复合索引 `(room_id, created_at)` 支持聊天室历史消息的分页查询
+- `is_deleted` 过滤为软删除，不真正删除记录
+- `limit` 参数有上限（默认 100，最大 200），防止大结果集
 
 ---
 
-## 9. 定期清理机制
+## 9. 清理/保留机制（当前实现）
 
-### 9.1 清理策略（可配置）
+> 当前版本未实现自动定时清理机制。
+> 消息数据保存在 SQLite 数据库中，由运维自行管理磁盘空间。
 
-| 配置项 | 默认值 | 说明 |
-|--------|--------|------|
-| auto_cleanup_enabled | true | 是否启用自动清理 |
-| cleanup_cron | "0 3 * * *" | 定时清理（默认凌晨3点） |
-| retention_days | 2 | 保留天数（超过此天数的新消息会被清理） |
-| warn_before_expire_minutes | 60 | 过期前多久发送到期提醒（分钟） |
-| archive_before_delete | false | 删除前是否先归档（设为false直接删除，不留任何历史） |
+### 9.1 当前状态
 
-### 9.2 到期提醒流程
+| 功能 | 状态 |
+|------|------|
+| 自动清理定时任务 | ❌ 未实现 |
+| 到期提醒 | ❌ 未实现 |
+| 导出聊天记录 | ❌ 未实现（前端可自行处理） |
+| 消息保留策略 | 由运维/DBA 管理 |
 
-> 目的是在聊天记录被清理前，主动通知用户，让用户自行决定是否导出。
+### 9.2 未来扩展（可选）
 
-`
-服务端定时任务（每小时）
-        │
-        ▼
-扫描所有聊天文件中最新消息的时间戳
-        │
-        ▼
-计算每条消息距离过期的剩余时间
-        │
-        ▼
-剩余时间 <= 60分钟 && 用户未收到过提醒？
-        │
-        ▼
-是 ──────────────► 向该会话的参与方推送系统消息
-        │                    type: system_notice
-        │                    sub_type: retention_warning
-        │                    内容："当前聊天记录将在X分钟后过期，
-        │                          请及时导出需要保存的内容 > 导出聊天记录"
-        │
-        ▼
-标记该会话已发送提醒（避免重复推送）
-`
+如需实现保留策略，可在 services 层增加 `cleanup_service`，按 `created_at` 定期清理旧消息。
 
-#### 关键实现说明
-- **何时推送**：当某条聊天消息距过期不足 60 分钟时，推送到期提醒
-- **推送给谁**：私聊推送给双方，聊天室推送给所有活跃成员（最近2天内有消息的成员）
-- **推送频率**：每个会话每个提醒周期（2天）只推送一次，避免骚扰
-- **提醒内容**：包含 `导出聊天记录` 的链接/按钮，点击后直接触发导出
-- **用户交互方式**：无需手动确认（不设确认/关闭按钮），用户看完后自动标记为已读即可
-- **已读标记同步说明**：
-  - 与 5.4.8 节"已读标记机制（方案A）"一致
-  - 用户打开聊天窗口时，服务端自动将该会话的到期提醒系统消息标记为已读
-  - 不要求用户点击任何按钮或执行任何操作
-  - 已读标记不影响提醒功能本身：用户关闭聊天窗口后再次打开同一会话，不会重复推送已标记已读的提醒消息
-- **导出门槛**：用户在导出时读取当前聊天文件的全部内容；如果超过2天，清理任务可能已经删除了文件，此时导出提示"该聊天记录已过期，无法导出"
-
-### 9.3 清理流程
-
-`
-定时任务触发（每日凌晨3点）
-        │
-        ▼
-扫描聊天文件目录
-        │
-        ▼
-读取每个聊天文件的最新消息时间戳
-        │
-        ▼
-最新消息时间戳超过保留期（2天）？
-        │
-        ▼
-是 ──────────────► 向该会话活跃成员推送清理通知
-        │                    type: system_notice
-        │                    sub_type: cleanup_notification
-        │                    content: "当前聊天记录因已超过保留期限
-        │                             （2天）已被自动清理"
-        │
-        ▼
-直接删除聊天文件
-        │
-        ▼
-记录清理日志
-`
-
-### 9.4 导出与清理的关系
-
-| 场景 | 行为 | 结果 |
-|------|------|------|
-| 用户在2天内导出 | 读取聊天文件全部内容 → 生成TXT下载 | ✅ 正常导出 |
-| 未导出且未到期 | 文件完整，可随时导出 | ✅ 无影响 |
-| 到期提醒后导出 | 读取聊天文件全部内容 → 生成TXT下载 | ✅ 在过期前完成导出 |
-| 超过2天未导出 | 文件被自动删除 | ❌ 消息不可恢复 |
-| 导出后再清理 | 文件被删除，但用户本地已有TXT | ✅ 用户本地保留 |
-
-> **设计原则**：服务器不做历史存档，仅保留2天。用户如需要保存记录，需自行在本机导出。
-> 这是隐私保护（不保留长时间聊天记录）和用户体验（用户可以自主保留）之间的平衡方案。
-
-### 9.5 配置说明
-- 上述配置项可在 `config.yaml` 中修改
-- 若需完全关闭自动清理，设置 `auto_cleanup_enabled: false`
-- 若需调整保留天数，修改 `retention_days` 即可
 ## 10. 性能与可靠性
 
 ### 10.1 性能优化
-- WebSocket长连接复用
-- 聊天文件读写缓冲
+
+- WebSocket 长连接复用（心跳/在线状态/消息推送）
+- SQL 复合索引 `(room_id, created_at)` 支持聊天室历史快速分页
+- 批量成员数查询 `get_room_member_counts`（避免 N+1）
+- 用户搜索下沉到 SQL `LIKE`（不在 Python 层过滤）
+- 认证接口速率限制（10/min）、默认接口 60/min
 
 ### 10.2 容错机制
-- WebSocket断线自动重连
-- 心跳保活检测(30秒间隔)
-- **超时断开机制**：服务端连续 3 次（90秒）未收到客户端 Pong 则主动断开连接，并将该用户置为离线状态；客户端连续 3 次未收到服务端 Pong 则触发重连
-- 聊天文件操作异常捕获
-- 文件锁防止并发写入冲突
+
+- WebSocket 断线自动重连（前端 3s 重试）
+- 心跳保活检测：客户端每 30s `ping`，服务端回复 `pong`
+- 全局异常中间件：自定义业务异常兜底为 4xx
+- 文件上传流式写入（1MB 分块），失败时不会留下不完整大文件
+- 消息软删除（`is_deleted`），不真正删除记录
 
 ### 10.3 监控与日志
-- 请求日志记录
-- 错误日志记录
-- WebSocket连接状态监控
-- 登录日志记录（时间、IP、终端）
-- 聊天消息发送日志
+
+- 请求日志中间件（`RequestLogMiddleware`）：记录 API 请求
+- 错误日志：`logger.error(..., exc_info=True)` 记录异常堆栈
+- WebSocket 连接状态通过 `manager.py` 管理
+- 速率限制中间件：内存字典，定期清理过期记录
 
 ---
 
@@ -966,15 +650,9 @@ def write_message(file_path, message, max_retries=3, retry_interval=0.1):
 | 版本 | 日期 | 修改内容 |
 |------|------|----------|
 | v1.0 | 2026-11-04 | 初始版本 |
-| v1.1 | 2026-11-04 | 新增数据库设计章节，更新用户模块（邮箱绑定、验证码、多点登录），更新聊天室模块（加入审批、成员时间记录） |
-| v1.2 | 2026-11-04 | 新增文件存储表(room_files, files)，新增聊天交互过程章节，补充WebSocket消息格式 |
-| v1.3 | 2026-11-04 | 私聊消息改为文件存储，新增私聊会话表，新增关闭时提示保存、导出聊天记录、恢复聊天内容等功能 |
-| v1.4 | 2026-11-04 | 统一聊天记录存储方案：私聊按双方ID固定文件，聊天室按房间ID固定文件，默认显示2天，可导出，可定期清理 |
-
-
-
----
-
+| v1.1 | 2026-11-04 | 新增数据库设计章节，更新用户模块 |
+| v1.4 | 2026-11-04 | 统一聊天记录存储方案（原设计为 JSONL 文件存储） |
+| v2.0 | 2026-11-24 | **评审后更新**：按实际实现同步——消息存 SQLite、API 路由全部走 services、WS 统一委托服务层、移除旧 file_storage、安全修复（扩展白名单收紧、nosniff 头）、配置支持环境变量覆盖、速率限制清理、认证支持用户名/邮箱登录 |
 
 ## 12. 界面设计与交互说明
 
@@ -2073,145 +1751,182 @@ uni.onSocketClose(() => {
 
 ---
 
-## 17. 当前实现架构分析
+## 17. 当前实现架构分析（2026-11-24 评审后更新）
 
-> 以下基于 2026-11-16 实际运行的代码仓库 `D:\chat_room\backend` 分析，反映当前已实现的后端架构与设计文档的对比。
+> 以下基于当前实际运行的代码仓库 `D:\chat_room\backend` 分析，反映代码评审后最新的后端实现状态。
 
 ### 17.1 后端项目总览
 
 | 项目 | 内容 |
 |------|------|
-| **技术栈** | **FastAPI + SQLAlchemy + SQLite + WebSocket** |
-| **启动入口** | `run.py` -> `app/__init__.py::create_app()` |
-| **数据库** | SQLite (`./data/chat.db`)，使用 SQLAlchemy ORM |
+| **技术栈** | **Python 3.13 + FastAPI + SQLAlchemy 2.0 + SQLite + WebSocket** |
+| **启动入口** | `backend\run.py` → `app/__init__.py::create_app()` |
+| **数据库** | SQLite (`backend/data/chat.db`)，使用 SQLAlchemy ORM |
 | **认证方式** | JWT (HS256, 30 分钟过期) + bcrypt 密码哈希 |
+| **配置** | Pydantic Settings（SECRET_KEY / DATABASE_URL / ALLOWED_ORIGINS 支持环境变量覆盖） |
 | **运行端口** | 8000 |
 
-### 17.2 实际目录结构 vs 设计文档
+### 17.2 实际目录结构
 
-| 设计文档预期的路径/模块 | 实际实现的路径/模块 | 差异说明 |
-|------------------------|--------------------|---------|
-| `app/main.py` | -- | 实际使用 `run.py` 作为入口，`app/__init__.py` 包含 `create_app()` |
-| `app/models/chat_room.py` | `app/models/room.py` | 文件名简化 |
-| `app/models/application.py` | -- | 未实现入群申请模型 |
-| `app/models/message.py` (含消息索引) | `app/models/message.py` (仅为 Message 模型 + MessageStatus 枚举) | 实际未实现消息索引表，消息直接存库 |
-| `app/websocket/` 目录 (独立模块) | `app/websocket/manager.py` + `handlers.py` + `heartbeat.py` + `app/api/ws.py`(薄层) + `app/core/websocket_manager.py` (兼容转发) | ✅ 已重构为独立目录 |
-| `app/services/` (含多个服务) | `app/services/auth_service.py`, `room_service.py`, `message_service.py`, `file_service.py`, `admin_service.py` | 5 个服务文件（+ `__init__.py`），缺少 `search_service`, `cleanup_service` |
-| `app/utils/` 目录 | -- | 未实现独立的 utils 目录，工具函数分散在各模块中 |
-| `data/messages/` 消息文件存储 | -- | 实际消息存储在数据库而非文件系统 |
-| `tests/` 目录 | 仅有 `test_api_final.py` | 无独立 tests 目录 |
-| `frontend/` + `mobile/` | -- | 未实现 |
+```
+backend/app/
+├── __init__.py          # create_app() 工厂 + lifespan
+├── main.py              # 应用实例
+├── database.py          # SQLAlchemy engine/session/Base
+├── api/
+│   ├── __init__.py      # 路由聚合
+│   ├── auth.py          # 认证 API（register/login/me）
+│   ├── room.py          # 聊天室 API（列表/创建/详情/更新/加入/退出/成员）
+│   ├── message.py       # 消息 API（发送/列表/搜索/删除/置顶/上传/下载）
+│   ├── admin.py         # 管理 API（用户/聊天室管理）
+│   └── ws.py            # WebSocket 路由（薄层：认证 + 连接管理）
+├── core/
+│   ├── __init__.py
+│   ├── config.py        # Settings（支持环境变量覆盖）
+│   ├── security.py      # JWT + bcrypt + get_current_user/get_current_admin
+│   ├── middleware.py    # RequestLog / RateLimit / GlobalException
+│   └── websocket_manager.py  # 已废弃（委托给 websocket/manager.py）
+├── crud/
+│   ├── __init__.py
+│   ├── user.py          # 用户 CRUD（含 keyword 搜索等）
+│   ├── room.py          # 聊天室 CRUD（含 count_rooms、批量成员数）
+│   ├── message.py       # 消息 CRUD（含 create_message 支持 private_chat_id）
+│   └── private_chat.py  # 私聊 CRUD（含 UniqueConstraint、幂等创建）
+├── models/
+│   ├── __init__.py
+│   ├── user.py          # User（角色/活跃/最后登录）
+│   ├── room.py          # Room + room_members 关联表
+│   ├── message.py       # Message（聊天室+私聊统一存放）
+│   ├── attachment.py    # Attachment（文件附件元数据）
+│   └── private_chat.py  # PrivateChat（含 UniqueConstraint）
+├── schemas/
+│   ├── __init__.py
+│   ├── common.py        # PageResponse 通用分页
+│   ├── user.py          # UserCreate/UserLogin/UserResponse/UserUpdate/TokenResponse
+│   ├── room.py          # RoomCreate/RoomUpdate/RoomResponse/RoomMemberResponse
+│   ├── message.py       # MessageCreate/MessageResponse/AttachmentResponse
+│   └── private_chat.py  # PrivateChatResponse 等
+├── services/
+│   ├── __init__.py
+│   ├── auth_service.py  # AuthService（注册/登录/资料）
+│   ├── room_service.py  # RoomService（创建/加入/退出/成员/批量响应）
+│   ├── message_service.py # MessageService（发送/列表/搜索/删除/置顶，支持私聊）
+│   ├── file_service.py  # FileService（流式上传/下载/权限）
+│   └── admin_service.py # AdminService（用户/聊天室/统计）
+├── utils/
+│   ├── __init__.py
+│   ├── file_lock.py     # 跨平台文件锁
+│   ├── file_utils.py    # 文件工具
+│   ├── response.py      # 统一响应工具
+│   └── validators.py    # 输入验证
+└── websocket/
+    ├── __init__.py
+    ├── manager.py       # ConnectionManager（连接管理/广播）
+    ├── handlers.py      # WS 消息分发（委托 MessageService）
+    └── heartbeat.py     # 心跳超时清理
+```
 
 ### 17.3 已实现的路由与接口
 
 | 路由前缀 | 文件 | 接口列表 |
 |---------|------|---------|
-| **auth** | `app/api/auth.py` | POST `/register`, POST `/login`, GET `/me`, PUT `/me` |
-| **room** | `app/api/room.py` | CRUD + POST `/join`, POST `/leave` |
-| **message** | `app/api/message.py` | POST `/rooms/{room_id}/messages`, GET 列表, DELETE `/messages/{id}` |
-| **private** | `app/api/private.py` | GET `/private/{target_user_id}`, GET `/private/{target_user_id}/messages`, GET `/private/{target_user_id}/export` |
-| **file** | `app/api/file.py` | POST `/upload`, GET `/files/{file_id}` |
-| **search** | `app/api/search.py` | GET `/search/messages`, GET `/search/rooms`, GET `/search/users` |
-| **cleanup** | `app/api/cleanup.py` | POST `/cleanup/rooms`, POST `/cleanup/private`, GET `/cleanup/status` |
-| **admin** | `app/api/admin.py` | GET 用户列表, PUT 管理用户, DELETE 聊天室, GET 统计 |
-| **WebSocket** | `app/api/ws.py` → `app/websocket/handlers.py` | WS `/ws?token={token}` (统一入口, 认证后按消息类型分发) |
-| **health** | `app/__init__.py` | GET `/api/health` |
+| `/api/auth` | `api/auth.py` | POST `/register`, POST `/login`, GET `/me`, PUT `/me` |
+| `/api/rooms` | `api/room.py` | GET 列表, POST 创建, GET `/{id}`, PUT `/{id}`, POST `/{id}/join`, POST `/{id}/leave`, GET `/{id}/members` |
+| `/api/messages` | `api/message.py` | GET `/room/{room_id}`, POST ``（发送）, GET `/search`, DELETE `/{id}`, POST `/{id}/pin`, POST `/upload`, GET `/files/{attachment_id}/info`, GET `/files/{attachment_id}/download` |
+| `/api/admin` | `api/admin.py` | GET `/users`, PUT `/users/{user_id}/status`, GET `/rooms`, PUT `/rooms/{room_id}/status` |
+| `/api/health` | `app/__init__.py` | GET ``（健康检查） |
+| `/ws` | `api/ws.py` | WS `/room/{room_id}`, WS `/private/{private_chat_id}`, WS `/{room_id}`（兼容旧版） |
+| `/static` | `app/__init__.py` | 静态文件挂载（UPLOAD_DIR） |
 
 ### 17.4 核心模块分析
 
 | 模块 | 文件 | 功能 |
 |------|------|------|
 | **数据库** | `app/database.py` | SQLAlchemy 引擎、SessionLocal、Base、get_db 依赖注入 |
-| **配置** | `app/core/config.py` | Pydantic Settings，从 `.env` 读取 |
-| **安全** | `app/core/security.py` | 密码哈希 (bcrypt)、JWT 发放/验证、get_current_user / get_current_admin 依赖注入 |
-| **文件存储** | `app/core/file_storage.py` | 本地文件上传、获取 URL、删除、UUID 化文件名 |
-| **WebSocket 管理器** | `app/core/websocket_manager.py` | ConnectionManager：连接管理、房间广播、私信、在线人数 |
-| **CRUD 层** | `app/crud/user.py`, `room.py`, `message.py` | 数据库 CRUD 操作 |
-| **Schemas** | `app/schemas/user.py`, `room.py`, `message.py`, `common.py` | Pydantic 请求/响应模型 |
+| **配置** | `app/core/config.py` | Pydantic Settings，SECRET_KEY/DATABASE_URL/ALLOWED_ORIGINS 支持环境变量覆盖 |
+| **安全** | `app/core/security.py` | bcrypt 密码哈希、JWT 发放/验证、get_current_user/get_current_admin 依赖注入 |
+| **中间件** | `app/core/middleware.py` | 请求日志、速率限制（定期清理）、全局异常兜底 |
+| **CRUD 层** | `app/crud/*.py` | 数据访问，不支持业务逻辑 |
+| **Services 层** | `app/services/*.py` | 业务逻辑（认证/聊天室/消息/文件/管理员），HTTP 与 WS 统一走此层 |
+| **WebSocket** | `app/websocket/*.py` | 实时通信：连接管理、消息分发（委托 Services）、心跳 |
 
-### 17.5 主要设计差异
+### 17.5 主要设计差异（设计 vs 实际实现）
 
-| 设计文档 | 实际实现 | 影响 |
-|---------|---------|------|
-| **消息文件化存储**（JSONL 文件） | **消息存 SQLite 数据库**（Message 表） | 重大差异。实际实现用数据库代替了文件存储，简化了并发控制但可能影响大规模消息的性能 |
-| **消息 ID 格式** `{sender_id}_{timestamp_ms}` | 自增整数 ID | 实际使用数据库自增 ID |
-| **双 Token 机制**（Access 2h + Refresh 7d） | **单 JWT Token**（30 分钟过期） | 过期时间更短，无刷新机制，安全性高但用户体验可能受影响 |
-| **文件锁实现**（portalocker/fcntl） | 无文件锁（因消息存库） | 无需实现，由数据库事务保证 |
-| **WS /ws?token={token}** 统一连接 | **WS /ws/{room_id}** 带 token query | 路由设计不同，实际为按房间分路径 |
-| **在线用户列表 API** | 通过 WebSocket `/ws/online/{room_id}` 实现 | 非 REST API，走 WebSocket |
-| **邮箱验证码登录** | 未实现 | 设计有但未实现 |
-| **入群申请/审批** | 已实现 | models/application.py + crud/application.py + services/application_service.py + api/application.py |
-| **清理机制**（APScheduler） | 未实现 | 设计有但未实现 |
-| **消息搜索** | 未实现 | 设计有但未实现 |
-| **消息撤回/删除** | 仅 DELETE 消息 | 缺少撤回功能 |
-| **私聊模块** | 未独立实现 | 设计有但未实现 |
+| 设计文档 v1.x | 当前实际实现 | 状态 |
+|-------------|------------|------|
+| 消息 JSONL 文件存储 | 消息存 SQLite `messages` 表 | ✅ 已改为数据库存储 |
+| 消息 ID `{sender_id}_{timestamp_ms}` | 数据库自增整数 ID | ✅ 简化 |
+| 双 Token 机制（2h + 7d） | 单 JWT Token（30 分钟） | ✅ 简化 |
+| 邮箱验证码登录 | 用户名/邮箱+密码登录 | ✅ 简化 |
+| 文件上传一次性读入 | 1MB 流式写入 | ✅ 已完成 |
+| Excel 等脚本/文档类扩展可上传 | 扩展白名单已收紧（排除可执行/可渲染类型） | ✅ 已修复 |
+| `core/file_storage.py` 双套文件实现 | 已删除，仅保留 `services/file_service.py` | ✅ 已修复 |
+| HTTP API 直接调 CRUD | 全部路由走 Services | ✅ 已修复 |
+| WS 消息直接操作 CRUD | WS 委托 `MessageService` | ✅ 已修复 |
+| 速率限制内存无限增长 | 定期清理（5min/10000 条） | ✅ 已修复 |
+| SECRET_KEY 硬编码 | 支持环境变量覆盖 | ✅ 已修复 |
+| 下载无安全头 | 响应带 `X-Content-Type-Options: nosniff` | ✅ 已修复 |
 
 ### 17.6 数据库模型实现对照
 
-| 设计文档模型 | 实际模型 | 状态 |
-|-------------|---------|------|
-| users | ✅ User (id, username, email, password_hash, avatar_color, role, is_muted, is_banned, created_at, updated_at) | 已实现，字段比设计更丰富 |
-| login_sessions | — | 未实现 |
-| chat_rooms | ✅ Room (id, name, creator_id, created_at, updated_at) | 已实现 |
-| chat_room_members | ✅ room_members (关联表, user_id, room_id) | 已实现（简化版，无 role 字段） |
-| room_message_index | — | 未实现（消息直接存 Message 表） |
-| private_message_index | — | 未实现 |
-| message_read_status | — | 未实现 |
-| room_applications | — | 未实现 |
-| email_codes | — | 未实现 |
-| user_blocks | — | 未实现 |
-| — | ✅ Attachment (id, message_id, filename, original_filename, file_size, file_type, file_url, created_at) | 文档未定义，实际有 |
-| — | ✅ PrivateChat (id, user1_id, user2_id, created_at, updated_at) | 新增私聊会话模型 |
-| — | ✅ MessageStatus 枚举 (active, recalled, deleted) | 文档未定义 |
-| — | ✅ User 模型含 role (user/admin), is_muted, is_banned | 管理员体系 |
+| 模型 | 表名 | 关系/约束 | 说明 |
+|------|------|----------|------|
+| User | `users` | username 唯一、is_active、role | 含角色（user/admin） |
+| Room | `rooms` | owner_id FK、max_members、is_active | 创建者自动为成员 |
+| room_members | `room_members` | 联合主键 (room_id, user_id) | 聊天室成员关联表 |
+| Message | `messages` | 复合索引 (room_id, created_at) | 聊天室+私聊统一存放 |
+| Attachment | `attachments` | message_id FK | 文件附件元数据 |
+| PrivateChat | `private_chats` | UNIQUE(user1_id, user2_id) | 私聊会话 |
 
-### 17.7 当前待完成事项
+> 未实现但可能需要的模型：login_sessions、room_applications、user_blocks、message_read_status
+> （原设计中的部分表，在当前实现中通过简化方式处理）
 
-| 任务 | 状态 | 说明 |
-|------|------|------|
-| ~~私聊模块~~ | ✅ **已完成** | 含 `api/private.py`(3路由) + `crud/private_chat.py`(6函数) + `schemas/private_chat.py`(3 schema) |
-| ~~WebSocket 独立模块~~ | ✅ **已完成** | `app/websocket/` 目录 (manager/handlers/heartbeat)，api/ws.py 精简为认证薄层 |
-| ~~Service 层补齐~~ | ✅ **已完成** | 5 个 service 文件 + admin_service.py + __init__.py |
-| ~~消息搜索~~ | ✅ **已完成** | `app/api/search.py` 实现 |
-| ~~消息清理~~ | ✅ **已完成** | `app/api/cleanup.py` 实现 |
-| Register 500 错误 | 🔴 待修复 | `create_user()` 缺少 `email` 参数传递，或数据库 Schema 未重建 |
-| Login 支持邮箱 | 🔴 待实现 | `authenticate_user()` 仍只按 username 查 |
-| 邮箱验证码登录 | 🔴 未实现 | 设计文档有但代码未实现 |
-| ~~入群申请/审批~~ | ✅ **已完成** | models/application.py + crud/application.py + services/application_service.py + api/application.py，含 WebSocket 实时通知 |
-| 消息撤回功能 | 🔴 未实现 | 仅有删除，无撤回 |
-| ~~后端 utils/ 目录~~ | ✅ **已补全** | 4 个文件全部实现（file_lock.py, file_utils.py, response.py, validators.py） |
-| 测试用例补充 | ⚠️ 待补充 | 邮箱登录测试、WebSocket 测试等 |
-| Web 前端 | 🔴 未开始 | 所有 Vue 组件、页面 |
-| 手机端 | 🔴 未开始 | 所有 uni-app 页面 |
+### 17.7 当前已完成的代码评审修复项
+
+| 编号 | 内容 | 级别 | 提交 |
+|------|------|------|------|
+| #25,#27-#29 | email-validator、PageResponse、删除 write_user.py、复合索引 | 低/中 | `a14f373` |
+| #32 | auth_service 统一顶部导入 | 低 | `80bdb10` |
+| #33-#34 | 移除消息文件写入、sender 兜底 | 中/低 | `24534d8` |
+| #35-#37 | 流式上传、下载接口、配置统一 | 高/低 | `e545394` |
+| #38-#39 | room 批量成员数、count 代替 len | 中/低 | `243e5f5` |
+| #40-#41 | 系统统计按天过滤、搜索下沉 SQL | 中/低 | `7d898cf` |
+| #42-#44,#46-#49 | 配置环境变量、速率限制清理、异常兜底、文件存储 deprecated | 高低 | `2a65a15` |
+| #51-#53 | API 走 Services、WS 委托服务层、移除旧文件存储 | 高/中 | `23ce8c9` |
+| 安全汇总 | 扩展白名单收紧、nosniff 头 | 高/中 | `96a9702` |
 
 ### 17.8 WebSocket 实时通信（当前架构）
 
-- **统一入口**：WS `/ws?token={token}`（`app/api/ws.py`）
-- **认证层**：API 层校验 JWT Token，通过后注入用户身份
-- **消息分发**：`app/websocket/handlers.py` 根据 `type` 字段分发：
-  - `room_message` → 房间消息（存库 + 广播）
-  - `private_message` → 私聊消息（存库 + 推送给对方）
-  - `ping` → 心跳回复 `pong`
-- **心跳管理**：`app/websocket/heartbeat.py` HeartbeatMonitor 自动追踪最后活跃时间，超时清理
-- **ConnectionManager**：保留在 `core/websocket_manager.py`，通过 `app/websocket/manager.py` 兼容导出
+- **路由**：`/ws/room/{room_id}`, `/ws/private/{private_chat_id}`, `/ws/{room_id}`（兼容旧版）
+- **认证层**：`api/ws.py` 校验 JWT Token（query parameter `token`），验证房间/私聊成员资格
+- **消息处理**：`websocket/handlers.py` 委托 `MessageService` 处理消息业务（发送/删除/置顶）
+- **消息类型**：
+  - `ping` / `pong`：心跳
+  - `new_message`：聊天室/私聊消息广播
+  - `edit_message` / `delete_message` / `pin_message`：消息操作（委托 Service）
+  - `typing` / `stop_typing` / `read`：状态通知
+  - `join_room` / `leave_room`：加入/离开通知
+- **心跳**：`websocket/heartbeat.py` HeartbeatMonitor 自动追踪
 
 #### 数据流
 
 ```
-客户端 -> WS /ws?token=xxx -> api/ws.py（验证JWT）
-  -> handle_message(ws, data, user_id, db)
-    -> type == 'room_message'     -> 存 Message 表 + 广播到房间
-    -> type == 'private_message'  -> 存 Message 表 + 推送给对方
-    -> type == 'ping'             -> 回复 pong
+客户端 -> WS /ws/room/5?token=xxx -> api/ws.py（验证JWT + 成员检查）
+  -> websocket/handlers.handle_message(raw, user_id, scope, db)
+    -> type == 'new_message'     -> MessageService.send_message() + broadcast
+    -> type == 'delete_message'  -> MessageService.delete_message() + broadcast
+    -> type == 'pin_message'     -> MessageService.pin_message() + broadcast
+    -> type == 'ping'            -> 回复 pong
 ```
 
 ### 17.9 项目亮点
 
 | 方面 | 说明 |
 |------|------|
-| **分层清晰** | API -> Services -> CRUD -> Models，职责分离 |
+| **分层清晰** | API → Services → CRUD → Models，HTTP 路由 + WebSocket 均走 Services |
 | **类型安全** | SQLAlchemy ORM + Pydantic schemas + 类型注解 |
 | **实时通信** | WebSocket 双通道（消息 + 在线计数） |
-| **文件上传** | 本地存储 + 静态文件挂载 |
+| **文件上传** | 流式写入 + 扩展白名单 + nosniff 安全头 |
 | **管理员体系** | 角色分离 (user/admin)，独立 admin 路由 |
-| **安全性** | bcrypt 密码哈希、JWT 令牌、依赖注入守卫 |
+| **安全性** | bcrypt + JWT + 环境变量配置 + 速率限制 |
+| **可维护性** | 统一配置（Pydantic Settings）、批量查询优化、代码评审已全部落实 |
