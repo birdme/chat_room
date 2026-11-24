@@ -60,5 +60,12 @@ class Settings(BaseSettings):
     # 房间配置
     DEFAULT_MAX_MEMBERS: int = 200
 
+    # 聊天记录清理/保留
+    AUTO_CLEANUP_ENABLED: bool = True
+    CLEANUP_CHECK_INTERVAL_HOURS: int = 2      # 清理/提醒检查间隔（小时）
+    CLEANUP_HOUR: int = 3                      # 每日清理执行时间（凌晨3点）
+    RETENTION_DAYS: int = 2                    # 保留天数（超过此天数会删除）
+    WARN_BEFORE_EXPIRE_MINUTES: int = 60       # 到期前提前提醒时长（分钟）
+
 
 settings = Settings()

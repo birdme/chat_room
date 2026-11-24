@@ -5,20 +5,41 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
+import asyncio
+import logging
 import os
 
 from app.core.config import settings
 from app.database import init_db
 from app.api import auth_router, room_router, message_router, admin_router, ws_router, private_router
 from app.core.middleware import RequestLogMiddleware, RateLimitMiddleware, GlobalExceptionMiddleware
+from app.services.cleanup_service import CleanupService
+
+logger = logging.getLogger(__name__)
+
+
+async def _cleanup_task():
+    """启动清理后台任务"""
+    if settings.AUTO_CLEANUP_ENABLED:
+        logger.info(f"[cleanup] 自动清理已启用，每 {settings.CLEANUP_CHECK_INTERVAL_HOURS} 小时检查一次")
+        await CleanupService.run_cleanup_loop()
+    else:
+        logger.info("[cleanup] 自动清理已禁用")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 启动时：初始化数据库
     init_db()
+    # 启动清理后台任务
+    task = asyncio.create_task(_cleanup_task())
     yield
-    # 关闭时：可以添加清理逻辑
+    # 关闭时：取消清理任务
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
 
 
 def create_app() -> FastAPI:

@@ -639,21 +639,67 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 
 ## 9. 清理/保留机制（当前实现）
 
-> 当前版本未实现自动定时清理机制。
-> 聊天记录以 JSONL 文件存储（`data/messages/`），由运维自行管理磁盘空间。
+### 9.1 配置项
 
-### 9.1 当前状态
+| 配置项 | 默认值 | 说明 |
+|--------|--------|------|
+| `AUTO_CLEANUP_ENABLED` | `true` | 是否启用自动清理 |
+| `CLEANUP_CHECK_INTERVAL_HOURS` | `2` | 清理/提醒检查间隔（小时） |
+| `CLEANUP_HOUR` | `3` | 每日清理执行时间（凌晨3点起可执行） |
+| `RETENTION_DAYS` | `2` | 保留天数（超过此天数会删除） |
+| `WARN_BEFORE_EXPIRE_MINUTES` | `60` | 到期前提前提醒时长（分钟） |
+
+### 9.2 到期提醒流程
+
+后台定时任务（每 `CLEANUP_CHECK_INTERVAL_HOURS` 小时执行一次）：
+
+1. 扫描 `data/messages/*.json` 文件
+2. 读取每个文件的最新消息时间戳
+3. 计算剩余时间：`expires_at = latest_ts + RETENTION_DAYS`
+4. 若 `0 < 剩余时间 <= WARN_BEFORE_EXPIRE_MINUTES`，推送 `retention_warning`
+
+提醒消息格式（WebSocket `system_notice`）：
+```json
+{
+  "type": "system_notice",
+  "sub_type": "retention_warning",
+  "chat_type": "room" | "private",
+  "chat_id": 5,
+  "content": "当前聊天记录将在 X 分钟后过期，请及时导出需要保存的内容",
+  "retention_days": 2,
+  "expires_at": "2026-11-26T03:00:00+00:00"
+}
+```
+
+### 9.3 清理流程
+
+后台定时任务（凌晨3点起可执行）：
+
+1. 扫描 `data/messages/*.json` 文件
+2. 若最新消息时间超过 `RETENTION_DAYS`，删除文件
+3. 删除后推送 `cleanup_notification` 通知
+
+清理通知格式（WebSocket `system_notice`）：
+```json
+{
+  "type": "system_notice",
+  "sub_type": "cleanup_notification",
+  "chat_type": "room" | "private",
+  "chat_id": 5,
+  "content": "当前聊天记录因已超过保留期限（2 天）已被自动清理",
+  "retention_days": 2
+}
+```
+
+### 9.4 当前状态
 
 | 功能 | 状态 |
 |------|------|
-| 自动清理定时任务 | ❌ 未实现 |
-| 到期提醒 | ❌ 未实现 |
+| 自动清理定时任务 | ✅ 已实现（`cleanup_service.py`，每2小时检查） |
+| 到期提醒 | ✅ 已实现（`retention_warning` 通过 WS 推送） |
+| 清理通知 | ✅ 已实现（`cleanup_notification` 通过 WS 推送） |
 | 导出聊天记录 | ✅ 已实现：`GET /api/rooms/{room_id}/export`、`GET /api/private/{target_user_id}/export` |
-| 消息保留策略 | 由运维/DBA 管理 |
-
-### 9.2 未来扩展（可选）
-
-如需实现保留策略，可在 services 层增加 `cleanup_service`，按 `created_at` 定期清理旧消息。
+| 消息保留策略 | `RETENTION_DAYS` 默认 2 天 |
 
 ## 10. 性能与可靠性
 
@@ -691,6 +737,7 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 | v1.4 | 2026-11-04 | 统一聊天记录存储方案（原设计为 JSONL 文件存储） |
 | v2.0 | 2026-11-24 | **评审后更新**：API 路由全部走 services、WS 统一委托服务层、移除旧 file_storage、安全修复（扩展白名单收紧、nosniff 头）、配置支持环境变量覆盖、速率限制清理、认证支持用户名/邮箱登录 |
 | v2.1 | 2026-11-24 | **恢复 JSONL 文件存储**（核心设计要求）：新增 `chat_record_service.py`、跨平台 `file_lock.py`，消息发送时同步写入 `data/messages/*.json` 文件 |
+| v2.2 | 2026-11-24 | **新增导出接口 + 清理机制**：`GET /api/rooms/{room_id}/export`、`GET /api/private/{target_user_id}/export`；新增 `cleanup_service.py`（每2小时检查、凌晨3点清理、到期提醒、清理通知） |
 
 ## 12. 界面设计与交互说明
 
@@ -1851,7 +1898,8 @@ backend/app/
 │   ├── message_service.py # MessageService（发送/列表/搜索/删除/置顶，支持私聊）
 │   ├── file_service.py  # FileService（流式上传/下载/权限）
 │   ├── admin_service.py # AdminService（用户/聊天室/统计）
-│   └── chat_record_service.py # ChatRecordService（JSONL 聊天记录文件存储）
+│   ├── chat_record_service.py # ChatRecordService（JSONL 聊天记录文件存储）
+│   └── cleanup_service.py # CleanupService（清理/到期提醒/清理通知）
 ├── utils/
 │   ├── __init__.py
 │   ├── file_lock.py     # 跨平台文件锁
@@ -1888,6 +1936,7 @@ backend/app/
 | **CRUD 层** | `app/crud/*.py` | 数据访问，不支持业务逻辑 |
 | **Services 层** | `app/services/*.py` | 业务逻辑（认证/聊天室/消息/文件/管理员），HTTP 与 WS 统一走此层 |
 | **聊天记录服务** | `app/services/chat_record_service.py` | JSONL 文件存储：写入/读取/统计/清理 |
+| **清理服务** | `app/services/cleanup_service.py` | 定时清理过期记录、到期提醒、清理通知 |
 | **文件锁** | `app/utils/file_lock.py` | 跨平台文件锁（Windows msvcrt / POSIX fcntl） |
 | **WebSocket** | `app/websocket/*.py` | 实时通信：连接管理、消息分发（委托 Services）、心跳 |
 
