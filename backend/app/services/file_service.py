@@ -17,6 +17,7 @@ from app.crud import (
 from app.models.attachment import Attachment
 from app.models.user import User
 from app.schemas.message import AttachmentResponse
+from app.services.chat_record_service import ChatRecordService
 
 
 class FileServiceError(Exception):
@@ -87,6 +88,24 @@ class FileService:
             db, message_id=msg.id, filename=unique_name,
             original_name=filename, file_path=relative_path,
             file_size=file_size, mime_type=mime_type,
+        )
+
+        # 核心设计要求：同步写入 JSONL 聊天记录文件
+        sender_name = sender.nickname or sender.username
+        ChatRecordService.append_room_message(
+            message_id=msg.id,
+            sender_id=sender.id,
+            sender_name=sender_name,
+            content=filename,
+            msg_type=msg_type,
+            room_id=room_id,
+            attachments=[{
+                "filename": att.filename,
+                "original_name": att.original_name,
+                "file_path": att.file_path,
+                "file_size": att.file_size,
+                "mime_type": att.mime_type,
+            }],
         )
 
         return AttachmentResponse.model_validate(att)

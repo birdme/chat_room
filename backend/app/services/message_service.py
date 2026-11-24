@@ -14,6 +14,7 @@ from app.crud import (
 from app.models.message import Message
 from app.models.user import User
 from app.schemas.message import MessageCreate, MessageResponse, AttachmentResponse
+from app.services.chat_record_service import ChatRecordService
 
 
 class MessageServiceError(Exception):
@@ -28,6 +29,9 @@ class MessageService:
 
     @staticmethod
     def send_message(db: Session, data: MessageCreate, sender: User) -> MessageResponse:
+        private_chat_user1_id = None
+        private_chat_user2_id = None
+
         if data.room_id:
             room = get_room(db, data.room_id)
             if not room or not room.is_active:
@@ -40,6 +44,8 @@ class MessageService:
                 raise MessageServiceError("私聊会话不存在", "MSG_005")
             if not is_private_chat_participant(db, data.private_chat_id, sender.id):
                 raise MessageServiceError("你不是该私聊的参与者", "MSG_002")
+            private_chat_user1_id = chat.user1_id
+            private_chat_user2_id = chat.user2_id
         else:
             raise MessageServiceError("必须指定聊天室或私聊会话", "MSG_005")
 
@@ -49,6 +55,43 @@ class MessageService:
                              msg_type=data.msg_type or "text",
                              content=data.content or "",
                              reply_to=data.reply_to or 0)
+
+        # 核心设计要求：同步写入 JSONL 聊天记录文件
+        sender_name = sender.nickname or sender.username
+        attachments = []
+        if msg.attachments:
+            attachments = [{
+                "filename": a.filename,
+                "original_name": a.original_name,
+                "file_path": a.file_path,
+                "file_size": a.file_size,
+                "mime_type": a.mime_type,
+            } for a in msg.attachments]
+
+        if data.room_id:
+            ChatRecordService.append_room_message(
+                message_id=msg.id,
+                sender_id=sender.id,
+                sender_name=sender_name,
+                content=data.content or "",
+                msg_type=data.msg_type or "text",
+                room_id=data.room_id,
+                reply_to=data.reply_to or 0,
+                attachments=attachments,
+            )
+        elif data.private_chat_id and private_chat_user1_id and private_chat_user2_id:
+            ChatRecordService.append_private_message(
+                message_id=msg.id,
+                sender_id=sender.id,
+                sender_name=sender_name,
+                content=data.content or "",
+                msg_type=data.msg_type or "text",
+                chat_user1_id=private_chat_user1_id,
+                chat_user2_id=private_chat_user2_id,
+                private_chat_id=data.private_chat_id,
+                reply_to=data.reply_to or 0,
+                attachments=attachments,
+            )
 
         return MessageService._to_response(msg, sender)
 

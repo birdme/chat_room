@@ -84,7 +84,7 @@
 - 通过 WebSocket 建立/加入私聊会话
 - 发送私聊消息（WebSocket）
 - 会话参与者权限校验
-- 私聊消息存储于 SQLite（Message 表，private_chat_id 关联）
+- 私聊消息以 JSONL 文件存储（`private_{小ID}-{大ID}.json`），数据库仅保留索引
 
 ### 2.4 文件模块
 - 文件上传（流式写入，1MB 分块）
@@ -109,7 +109,8 @@
 | attachments | 文件附件表 |
 | private_chats | 私聊会话表 |
 
-> **当前实现说明**：消息存储于 SQLite 数据库（不是原设计中的 JSONL 文件）。
+> **当前实现说明**：消息以 JSONL 文件存储（`data/messages/room_{room_id}.json`、
+> `private_{小ID}-{大ID}.json`），数据库 `messages` 表仅作为索引兼容现有功能。
 > 文件（附件）在 `attachments` 表记录元数据，实际文件落在 `UPLOAD_DIR` 目录。
 
 ### 3.2 详细表结构
@@ -184,7 +185,9 @@
 | updated_at | DATETIME | DEFAULT CURRENT_TIMESTAMP 自动更新 | 更新时间 |
 
 **说明**：
+- 本表作为消息**索引**保留，实际聊天记录以 JSONL 文件为权威来源
 - 聊天室消息和私聊消息统一存放在本表，通过 `room_id` / `private_chat_id` 区分
+- JSONL 文件路径由 `ChatRecordService` 根据 `room_id` / 私聊双方 ID 计算
 - 复合索引 `(room_id, created_at)` 支持聊天室历史消息的快速查询
 - `is_deleted` 为软删除
 
@@ -218,18 +221,37 @@
 
 ## 4. 消息与文件存储规则（当前实现）
 
-> **设计变更说明**：原 v1.x 设计采用"聊天消息文件化存储"（JSONL 文件 + 文件锁），
-> 实际实现已改为 **消息存储于 SQLite 数据库**、**文件附件存储于本地文件系统**。
-> 这样简化了并发控制（由数据库事务保证），并支持 SQL 级别的搜索/分页/索引。
+> **核心设计要求**：聊天记录使用 JSONL 文件存储，不使用数据库保存聊天消息主体。
+> 数据库仅保留消息索引（`messages` 表）用于支持搜索/置顶/已读等辅助功能，
+> 实际聊天记录以 JSONL 文件为唯一权威来源（用于导出/清理/提醒）。
 
-### 4.1 消息存储
+### 4.1 JSONL 消息文件存储
 
-- 聊天室消息和私聊消息统一存放在 `messages` 表（见 3.2.4）
-- 通过 `room_id`（聊天室）或 `private_chat_id`（私聊）区分会话类型
-- 排序/分页通过 `created_at` 复合索引完成
-- 消息支持软删除（`is_deleted`）、置顶（`is_pinned`）、提及（`mentions` JSON）、编辑历史（`edit_history` JSON）
+#### 文件命名规则
 
-### 4.2 附件文件存储
+- 聊天室：`data/messages/room_{room_id}.json`
+- 私聊：`data/messages/private_{小用户ID}-{大用户ID}.json`
+
+#### 文件格式（JSONL）
+
+- 每行一条 JSON 记录
+- 字段：`msg_id`、`sender_id`、`sender_name`、`content`、`msg_type`、`timestamp`、`room_id`/`private_chat_id`、`attachments`
+
+#### 实现模块
+
+- `app/services/chat_record_service.py` — JSONL 写入/读取/统计/清理
+- `app/utils/file_lock.py` — 跨平台文件锁（Windows msvcrt / POSIX fcntl）
+- `app/utils/file_utils.py` — 路径构造、倒序读取、按时间过滤
+
+消息发送时（`MessageService.send_message`、`FileService.upload_file`）会**同步写入 JSONL 文件**，
+同时写入 `messages` 表作为索引兼容现有功能（搜索/置顶/已读等）。
+
+### 4.2 消息索引表（兼容）
+
+- `messages` 表（见 3.2.4）作为消息索引保留，用于兼容现有搜索/置顶/已读功能
+- 消息主体仍以 JSONL 文件为权威来源
+
+### 4.3 附件文件存储
 
 #### 目录结构
 ```
@@ -253,9 +275,9 @@
 - `file_path`：相对 UPLOAD_DIR 的路径（如 `files/1/2026/1124/uuid.jpg`）
 - `file_size` / `mime_type`：大小与 MIME 类型
 
-### 4.3 并发控制
+### 4.4 并发控制
 
-消息写入与读取由 SQLite + SQLAlchemy 事务保证原子性，无需额外文件锁。
+JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程并发写入冲突。
 附件文件写入采用 1MB 分块流式写入，避免大文件一次性读入内存。
 
 ## 5. API接口设计
@@ -545,7 +567,8 @@
 
 ## 8. 聊天交互过程（当前实现）
 
-> 消息存储于 SQLite 数据库，交互流程基于 REST API + WebSocket，不再使用文件存储。
+> 聊天记录以 JSONL 文件存储（`data/messages/`），交互流程基于 REST API + WebSocket。
+> 发送消息时 **同步写入 JSONL 文件** 和 `messages` 索引表。
 
 ### 8.1 聊天室消息流程
 
@@ -555,7 +578,8 @@
      |--- POST /api/messages              -->|                                    |
      |--- WS new_message (也可走 WS)       -->|                                    |
      |                                      |--- 1. 验证聊天室成员资格              |
-     |                                      |--- 2. 写入 messages 表               |
+     |                                      |--- 2. 写入 JSONL 聊天记录文件          |
+     |                                      |       + 写入 messages 索引表          |
      |                                      |--- 3. (WS) broadcast new_message --> | 
      |<--- 201 MessageResponse            ---|                                    |
 ```
@@ -652,7 +676,8 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 | v1.0 | 2026-11-04 | 初始版本 |
 | v1.1 | 2026-11-04 | 新增数据库设计章节，更新用户模块 |
 | v1.4 | 2026-11-04 | 统一聊天记录存储方案（原设计为 JSONL 文件存储） |
-| v2.0 | 2026-11-24 | **评审后更新**：按实际实现同步——消息存 SQLite、API 路由全部走 services、WS 统一委托服务层、移除旧 file_storage、安全修复（扩展白名单收紧、nosniff 头）、配置支持环境变量覆盖、速率限制清理、认证支持用户名/邮箱登录 |
+| v2.0 | 2026-11-24 | **评审后更新**：API 路由全部走 services、WS 统一委托服务层、移除旧 file_storage、安全修复（扩展白名单收紧、nosniff 头）、配置支持环境变量覆盖、速率限制清理、认证支持用户名/邮箱登录 |
+| v2.1 | 2026-11-24 | **恢复 JSONL 文件存储**（核心设计要求）：新增 `chat_record_service.py`、跨平台 `file_lock.py`，消息发送时同步写入 `data/messages/*.json` 文件 |
 
 ## 12. 界面设计与交互说明
 
@@ -1812,7 +1837,8 @@ backend/app/
 │   ├── room_service.py  # RoomService（创建/加入/退出/成员/批量响应）
 │   ├── message_service.py # MessageService（发送/列表/搜索/删除/置顶，支持私聊）
 │   ├── file_service.py  # FileService（流式上传/下载/权限）
-│   └── admin_service.py # AdminService（用户/聊天室/统计）
+│   ├── admin_service.py # AdminService（用户/聊天室/统计）
+│   └── chat_record_service.py # ChatRecordService（JSONL 聊天记录文件存储）
 ├── utils/
 │   ├── __init__.py
 │   ├── file_lock.py     # 跨平台文件锁
@@ -1848,13 +1874,15 @@ backend/app/
 | **中间件** | `app/core/middleware.py` | 请求日志、速率限制（定期清理）、全局异常兜底 |
 | **CRUD 层** | `app/crud/*.py` | 数据访问，不支持业务逻辑 |
 | **Services 层** | `app/services/*.py` | 业务逻辑（认证/聊天室/消息/文件/管理员），HTTP 与 WS 统一走此层 |
+| **聊天记录服务** | `app/services/chat_record_service.py` | JSONL 文件存储：写入/读取/统计/清理 |
+| **文件锁** | `app/utils/file_lock.py` | 跨平台文件锁（Windows msvcrt / POSIX fcntl） |
 | **WebSocket** | `app/websocket/*.py` | 实时通信：连接管理、消息分发（委托 Services）、心跳 |
 
 ### 17.5 主要设计差异（设计 vs 实际实现）
 
 | 设计文档 v1.x | 当前实际实现 | 状态 |
 |-------------|------------|------|
-| 消息 JSONL 文件存储 | 消息存 SQLite `messages` 表 | ✅ 已改为数据库存储 |
+| 消息 JSONL 文件存储 | ✅ JSONL 文件 + `messages` 表索引 | ✅ 已恢复（2026-11-24） |
 | 消息 ID `{sender_id}_{timestamp_ms}` | 数据库自增整数 ID | ✅ 简化 |
 | 双 Token 机制（2h + 7d） | 单 JWT Token（30 分钟） | ✅ 简化 |
 | 邮箱验证码登录 | 用户名/邮箱+密码登录 | ✅ 简化 |
