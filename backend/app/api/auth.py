@@ -51,7 +51,10 @@ def get_me(current_user: User = Depends(get_current_active_user)):
 @router.put("/me", response_model=UserResponse)
 def update_me(data: UserUpdate, db: Session = Depends(get_db),
               current_user: User = Depends(get_current_active_user)):
-    updated = AuthService.update_profile(db, current_user.id, data)
+    try:
+        updated = AuthService.update_profile(db, current_user.id, data)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if not updated:
         raise HTTPException(status_code=404, detail="用户不存在")
     return UserResponse.model_validate(updated)

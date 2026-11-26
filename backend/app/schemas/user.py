@@ -17,6 +17,7 @@ class UserUpdate(BaseModel):
     username: Optional[str] = Field(None, min_length=3, max_length=50, description="用户名")
     email: Optional[EmailStr] = Field(None, max_length=100, description="邮箱")
     password: Optional[str] = Field(None, min_length=6, max_length=128, description="密码")
+    old_password: Optional[str] = Field(None, min_length=1, max_length=128, description="当前密码（修改密码时必填）")
     nickname: Optional[str] = Field(None, min_length=1, max_length=50, description="昵称")
     avatar: Optional[str] = Field(None, description="头像URL")
 

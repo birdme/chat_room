@@ -72,5 +72,18 @@ class AuthService:
 
     @staticmethod
     def update_profile(db: Session, user_id: int, data: UserUpdate) -> Optional[User]:
+        # 安全校验：如果尝试修改密码，必须提供 old_password 且校验通过
+        if data.password:
+            if not data.old_password:
+                raise ValueError("修改密码时必须提供当前密码（old_password）")
+            from app.core.security import verify_password
+            from app.crud import get_user
+            user = get_user(db, user_id)
+            if not user:
+                return None
+            if not verify_password(data.old_password, user.password_hash):
+                raise ValueError("当前密码不正确")
         kwargs = data.model_dump(exclude_unset=True)
+        # 不把 old_password 传给 update_user（它不认识这个字段）
+        kwargs.pop("old_password", None)
         return update_user(db, user_id, **kwargs)
