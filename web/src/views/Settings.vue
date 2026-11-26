@@ -97,10 +97,8 @@ const handleChangePassword = async () => {
 
   loading.value = true
   try {
-    await userApi.changePassword({
-      oldPassword: form.oldPassword,
-      newPassword: form.newPassword
-    })
+    // 后端 PUT /api/auth/me 只需新密码，不需要 oldPassword
+    await userApi.changePassword({ newPassword: form.newPassword })
     ElMessage.success('密码修改成功')
     form.oldPassword = ''
     form.newPassword = ''
