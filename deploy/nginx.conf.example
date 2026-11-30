@@ -1,0 +1,47 @@
+# chat_room 生产部署 Nginx 配置参考
+#
+# 使用场景：Nginx 同时托管前端静态文件（web/dist）并反向代理后端 API 与 WebSocket。
+# 请根据实际环境修改 server_name、root、proxy_pass 及证书路径。
+
+server {
+    listen 80;
+    server_name chat.example.com;
+
+    # 前端构建产物（npm run build 生成 web/dist）
+    root /var/www/chat_room/web/dist;
+    index index.html;
+
+    # SPA 路由回退（Vue Router history 模式）
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # HTTP API 反向代理到后端
+    location /api/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # WebSocket 反向代理（必须配置 Upgrade 头，否则 WS 无法建立连接）
+    location /ws/ {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    # 上传文件静态目录（如后端 UPLOAD_DIR 需直接访问）
+    location /static/ {
+        alias /var/www/chat_room/backend/uploads/;
+    }
+}
