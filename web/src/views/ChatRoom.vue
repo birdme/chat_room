@@ -59,6 +59,7 @@ const onlineCount = ref(null)
 
 let ws = null
 let heartbeatTimer = null
+let isUnmounted = false
 
 // ---- 工具函数 ----
 
@@ -127,9 +128,9 @@ const connectWebSocket = (roomId) => {
   ws.onclose = () => {
     wsConnected.value = false
     stopHeartbeat()
-    // 3 秒后自动重连
+    // 组件卸载后不再重连
     const current = channelId.value
-    if (current) {
+    if (current && !isUnmounted) {
       setTimeout(() => connectWebSocket(current), 3000)
     }
   }
@@ -224,6 +225,7 @@ const sendMessage = async () => {
     ws.send(
       JSON.stringify({
         type: "new_message",
+        room_id: channelId.value,
         content: text,
       })
     )
@@ -261,7 +263,10 @@ onMounted(() => {
   initRoom(channelId.value)
 })
 
-onUnmounted(disconnectWebSocket)
+onUnmounted(() => {
+  isUnmounted = true
+  disconnectWebSocket()
+})
 
 watch(
   () => route.params.id,
