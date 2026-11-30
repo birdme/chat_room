@@ -61,6 +61,16 @@ def update_room_api(room_id: int, data: RoomUpdate, db: Session = Depends(get_db
         _raise_room_error(e)
 
 
+@router.delete("/{room_id}", response_model=dict)
+def delete_room_api(room_id: int, db: Session = Depends(get_db),
+                    current_user: User = Depends(get_current_active_user)):
+    try:
+        RoomService.delete(db, room_id, current_user)
+    except RoomServiceError as e:
+        _raise_room_error(e)
+    return {"message": "删除成功"}
+
+
 @router.post("/{room_id}/join", response_model=dict)
 def join_room(room_id: int, db: Session = Depends(get_db),
               current_user: User = Depends(get_current_active_user)):
