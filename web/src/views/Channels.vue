@@ -59,7 +59,7 @@ const fetchChannels = async () => {
   loading.value = true
   try {
     const res = await channelApi.list()
-    channels.value = res.data || []
+    channels.value = res || []
   } catch (err) {
     ElMessage.error(err.message || '获取频道列表失败')
   } finally {

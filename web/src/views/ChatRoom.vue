@@ -10,7 +10,7 @@
       </el-tag>
     </div>
 
-    <div class="messages" ref="messagesRef">
+    <div class="messages" ref="messagesRef" @scroll="handleScroll">
       <div v-for="msg in messages" :key="msg.id" class="message-item" :class="{ self: msg.isSelf }">
         <div class="msg-meta">
           <span class="msg-user">{{ msg.sender_name || msg.sender_nickname }}</span>
@@ -56,6 +56,9 @@ const inputText = ref("")
 const messagesRef = ref(null)
 const wsConnected = ref(false)
 const onlineCount = ref(null)
+const PAGE_SIZE = 50
+const hasMore = ref(true)
+const loadingMore = ref(false)
 
 let ws = null
 let heartbeatTimer = null
@@ -81,19 +84,44 @@ const scrollToBottom = async () => {
 
 // ---- 加载历史消息（HTTP）----
 
-const fetchHistory = async (roomId) => {
+const markIsSelf = (list) => {
+  const me = userStore.currentUser
+  return list.map((m) => ({
+    ...m,
+    isSelf: me && (m.sender_id === me.id || m.username === me.username),
+  }))
+}
+
+const loadMoreMessages = async (roomId) => {
+  if (loadingMore.value || !hasMore.value) return
+  loadingMore.value = true
   try {
-    const res = await messageApi.list(roomId)
-    if (res.data) {
-      const me = userStore.currentUser
-      messages.value = res.data.map((m) => ({
-        ...m,
-        isSelf: me && (m.sender_id === me.id || m.username === me.username),
-      }))
-      await scrollToBottom()
+    const skip = messages.value.length
+    const res = await messageApi.list(roomId, { skip, limit: PAGE_SIZE })
+    const list = res || []
+    if (list.length < PAGE_SIZE) {
+      hasMore.value = false
+    }
+    if (list.length > 0) {
+      // API 返回 desc(created_at)，反转成旧→新，插入到列表前面
+      const older = markIsSelf(list.slice().reverse())
+      messages.value = older.concat(messages.value)
+      if (skip === 0) {
+        await scrollToBottom()
+      }
     }
   } catch {
     // ignore
+  } finally {
+    loadingMore.value = false
+  }
+}
+
+const handleScroll = (e) => {
+  const el = e.target
+  // 滚动到顶部附近时加载更多
+  if (el && el.scrollTop < 30) {
+    loadMoreMessages(channelId.value)
   }
 }
 
@@ -249,13 +277,15 @@ const goBack = () => {
 
 const initRoom = async (roomId) => {
   channelName.value = `频道 #${roomId}`
+  hasMore.value = true
+  messages.value = []
   try {
-    const res = await channelApi.getDetail(roomId)
-    if (res.data?.name) channelName.value = res.data.name
+  const res = await channelApi.getDetail(roomId)
+  if (res?.name) channelName.value = res.name
   } catch {
     // keep default
   }
-  await fetchHistory(roomId)
+  await loadMoreMessages(roomId)
   connectWebSocket(roomId)
 }
 
