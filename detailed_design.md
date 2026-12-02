@@ -340,24 +340,30 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - 响应: RoomResponse
 - 说明: 仅房间所有者或管理员可修改
 
-#### 5.2.5 加入聊天室
+#### 5.2.5 删除聊天室
+- URL: DELETE /api/rooms/{room_id}
+- 请求头: Authorization: Bearer {token}
+- 响应: { message: "删除成功" }
+- 说明: 仅房间所有者或管理员可删除（软删除，将 `is_active` 置为 `False`）
+
+#### 5.2.6 加入聊天室
 - URL: POST /api/rooms/{room_id}/join
 - 请求头: Authorization: Bearer {token}
 - 响应: { message: "加入成功" }
 - 说明: 已满员返回 400
 
-#### 5.2.6 退出聊天室
+#### 5.2.7 退出聊天室
 - URL: POST /api/rooms/{room_id}/leave
 - 请求头: Authorization: Bearer {token}
 - 响应: { message: "退出成功" }
 - 说明: 房间所有者不能退出（需先转让/删除）
 
-#### 5.2.7 获取成员列表
+#### 5.2.8 获取成员列表
 - URL: GET /api/rooms/{room_id}/members
 - 请求头: Authorization: Bearer {token}
 - 响应: [RoomMemberResponse]
 
-#### 5.2.8 导出聊天室聊天记录
+#### 5.2.9 导出聊天室聊天记录
 - URL: GET /api/rooms/{room_id}/export
 - 请求头: Authorization: Bearer {token}
 - 响应: 文本文件下载（txt, UTF-8, CRLF 换行）
@@ -738,6 +744,7 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 | v2.0 | 2026-11-24 | **评审后更新**：API 路由全部走 services、WS 统一委托服务层、移除旧 file_storage、安全修复（扩展白名单收紧、nosniff 头）、配置支持环境变量覆盖、速率限制清理、认证支持用户名/邮箱登录 |
 | v2.1 | 2026-11-24 | **恢复 JSONL 文件存储**（核心设计要求）：新增 `chat_record_service.py`、跨平台 `file_lock.py`，消息发送时同步写入 `data/messages/*.json` 文件 |
 | v2.2 | 2026-11-24 | **新增导出接口 + 清理机制**：`GET /api/rooms/{room_id}/export`、`GET /api/private/{target_user_id}/export`；新增 `cleanup_service.py`（每2小时检查、凌晨3点清理、到期提醒、清理通知） |
+| v2.3 | 2026-12-02 | **前端 review 修复（F-01~F-16）**：修复 API 路径不匹配、后端补 `DELETE /api/rooms/{room_id}`、增加 Nginx 生产部署参考、删除废弃文件（chat store/axios），统一 snake_case 字段命名、聊天历史分页与无限滚动、样式合并、vite ESM 兼容 |
 
 ## 12. 界面设计与交互说明
 
@@ -1836,7 +1843,7 @@ uni.onSocketClose(() => {
 
 ---
 
-## 17. 当前实现架构分析（2026-11-24 评审后更新）
+## 17. 当前实现架构分析（2026-12-02 更新）
 
 > 以下基于当前实际运行的代码仓库 `D:\chat_room\backend` 分析，反映代码评审后最新的后端实现状态。
 
@@ -1861,7 +1868,7 @@ backend/app/
 ├── api/
 │   ├── __init__.py      # 路由聚合
 │   ├── auth.py          # 认证 API（register/login/me）
-│   ├── room.py          # 聊天室 API（列表/创建/详情/更新/加入/退出/成员）
+│   ├── room.py          # 聊天室 API（列表/创建/详情/更新/删除/加入/退出/成员）
 │   ├── message.py       # 消息 API（发送/列表/搜索/删除/置顶/上传/下载）
 │   ├── admin.py         # 管理 API（用户/聊天室管理）
 │   └── ws.py            # WebSocket 路由（薄层：认证 + 连接管理）
@@ -1918,7 +1925,7 @@ backend/app/
 | 路由前缀 | 文件 | 接口列表 |
 |---------|------|---------|
 | `/api/auth` | `api/auth.py` | POST `/register`, POST `/login`, GET `/me`, PUT `/me` |
-| `/api/rooms` | `api/room.py` | GET 列表, POST 创建, GET `/{id}`, PUT `/{id}`, POST `/{id}/join`, POST `/{id}/leave`, GET `/{id}/members` |
+| `/api/rooms` | `api/room.py` | GET 列表, POST 创建, GET `/{id}`, PUT `/{id}`, DELETE `/{id}`, POST `/{id}/join`, POST `/{id}/leave`, GET `/{id}/members` |
 | `/api/messages` | `api/message.py` | GET `/room/{room_id}`, POST ``（发送）, GET `/search`, DELETE `/{id}`, POST `/{id}/pin`, POST `/upload`, GET `/files/{attachment_id}/info`, GET `/files/{attachment_id}/download` |
 | `/api/admin` | `api/admin.py` | GET `/users`, PUT `/users/{user_id}/status`, GET `/rooms`, PUT `/rooms/{room_id}/status` |
 | `/api/health` | `app/__init__.py` | GET ``（健康检查） |
@@ -1984,6 +1991,7 @@ backend/app/
 | #42-#44,#46-#49 | 配置环境变量、速率限制清理、异常兜底、文件存储 deprecated | 高低 | `2a65a15` |
 | #51-#53 | API 走 Services、WS 委托服务层、移除旧文件存储 | 高/中 | `23ce8c9` |
 | 安全汇总 | 扩展白名单收紧、nosniff 头 | 高/中 | `96a9702` |
+| F-01~F-16 | 前端 review 修复：API 路径对齐、DELETE /rooms、Nginx 部署参考、删除废弃文件、snake_case 统一、分页滚动、样式合并、vite ESM 兼容 | 高/中/低 | `47f42e3`~`edf56ec` |
 
 ### 17.8 WebSocket 实时通信（当前架构）
 
