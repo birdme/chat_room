@@ -2,16 +2,16 @@
   <div class="chat-room">
     <div class="chat-header">
       <el-button :icon="ArrowLeft" size="small" @click="goBack">返回</el-button>
-      <h3>{{ channelName }}</h3>
-      <el-tag v-if="wsConnected" type="success" size="small" effect="dark">实时</el-tag>
+      <h3>{{ channel_name }}</h3>
+      <el-tag v-if="ws_connected" type="success" size="small" effect="dark">实时</el-tag>
       <el-tag v-else type="danger" size="small" effect="dark">离线</el-tag>
-      <el-tag v-if="onlineCount !== null" type="info" size="small" effect="plain">
-        {{ onlineCount }} 人在线
+      <el-tag v-if="online_count !== null" type="info" size="small" effect="plain">
+        {{ online_count }} 人在线
       </el-tag>
     </div>
 
     <div class="messages" ref="messagesRef" @scroll="handleScroll">
-      <div v-for="msg in messages" :key="msg.id" class="message-item" :class="{ self: msg.isSelf }">
+      <div v-for="msg in messages" :key="msg.id" class="message-item" :class="{ self: msg.is_self }">
         <div class="msg-meta">
           <span class="msg-user">{{ msg.sender_name || msg.sender_nickname }}</span>
           <span class="msg-time">{{ formatTime(msg.created_at) }}</span>
@@ -50,12 +50,12 @@ const router = useRouter()
 const userStore = useUserStore()
 
 const room_id = ref(Number(route.params.id))
-const channelName = ref("")
+const channel_name = ref("")
 const messages = ref([])
 const inputText = ref("")
 const messagesRef = ref(null)
-const wsConnected = ref(false)
-const onlineCount = ref(null)
+const ws_connected = ref(false)
+const online_count = ref(null)
 const PAGE_SIZE = 50
 const hasMore = ref(true)
 const loadingMore = ref(false)
@@ -84,11 +84,11 @@ const scrollToBottom = async () => {
 
 // ---- 加载历史消息（HTTP）----
 
-const markIsSelf = (list) => {
-  const me = userStore.currentUser
+const mark_is_self = (list) => {
+  const me = userStore.current_user
   return list.map((m) => ({
     ...m,
-    isSelf: me && (m.sender_id === me.id || m.username === me.username),
+    is_self: me && (m.sender_id === me.id || m.username === me.username),
   }))
 }
 
@@ -104,7 +104,7 @@ const loadMoreMessages = async (roomId) => {
     }
     if (list.length > 0) {
       // API 返回 desc(created_at)，反转成旧→新，插入到列表前面
-      const older = markIsSelf(list.slice().reverse())
+      const older = mark_is_self(list.slice().reverse())
       messages.value = older.concat(messages.value)
       if (skip === 0) {
         await scrollToBottom()
@@ -140,7 +140,7 @@ const connectWebSocket = (roomId) => {
   ws = new WebSocket(url)
 
   ws.onopen = () => {
-    wsConnected.value = true
+    ws_connected.value = true
     startHeartbeat()
   }
 
@@ -154,7 +154,7 @@ const connectWebSocket = (roomId) => {
   }
 
   ws.onclose = () => {
-    wsConnected.value = false
+    ws_connected.value = false
     stopHeartbeat()
     // 组件卸载后不再重连
     const current = room_id.value
@@ -164,7 +164,7 @@ const connectWebSocket = (roomId) => {
   }
 
   ws.onerror = () => {
-    wsConnected.value = false
+    ws_connected.value = false
   }
 }
 
@@ -180,14 +180,14 @@ const disconnectWebSocket = () => {
 const handleWsMessage = (data) => {
   switch (data.type) {
     case "connected":
-      onlineCount.value = data.online_count ?? null
+      online_count.value = data.online_count ?? null
       break
 
     case "new_message": {
       const msg = data.message
       if (msg) {
-        const me = userStore.currentUser
-        msg.isSelf = me && (msg.sender_id === me.id)
+        const me = userStore.current_user
+        msg.is_self = me && (msg.sender_id === me.id)
         // 去重：避免 WebSocket 推送和 HTTP 加载重复
         const exists = messages.value.some((m) => m.id === msg.id)
         if (!exists) {
@@ -209,7 +209,7 @@ const handleWsMessage = (data) => {
     }
 
     case "online_count":
-      onlineCount.value = data.count ?? null
+      online_count.value = data.count ?? null
       break
 
     case "pong":
@@ -276,12 +276,12 @@ const goBack = () => {
 }
 
 const initRoom = async (roomId) => {
-  channelName.value = `频道 #${roomId}`
+  channel_name.value = `频道 #${roomId}`
   hasMore.value = true
   messages.value = []
   try {
   const res = await channelApi.getDetail(roomId)
-  if (res?.name) channelName.value = res.name
+    if (res?.name) channel_name.value = res.name
   } catch {
     // keep default
   }

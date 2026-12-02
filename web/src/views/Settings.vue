@@ -7,8 +7,8 @@
         <span>账号信息</span>
       </template>
       <el-descriptions :column="1" border>
-        <el-descriptions-item label="用户名">{{ userStore.currentUser?.username }}</el-descriptions-item>
-        <el-descriptions-item label="昵称">{{ userStore.currentUser?.nickname || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="用户名">{{ userStore.current_user?.username }}</el-descriptions-item>
+        <el-descriptions-item label="昵称">{{ userStore.current_user?.nickname || '-' }}</el-descriptions-item>
       </el-descriptions>
     </el-card>
 
