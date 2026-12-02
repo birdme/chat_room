@@ -353,5 +353,14 @@ onUnmounted(() => {
 .app-main {
   background-color: #f5f5f5;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+.app-main :deep(.chat-room) {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
 }
 </style>
