@@ -51,9 +51,9 @@ const router = createRouter({
 
 router.beforeEach((to, from, next) => {
   const store = useUserStore()
-  if (to.meta.requiresAuth && !store.isLoggedIn) {
+  if (to.meta.requiresAuth && !store.is_logged_in) {
     next({ name: 'Login', query: { redirect: to.fullPath } })
-  } else if (to.meta.guest && store.isLoggedIn) {
+  } else if (to.meta.guest && store.is_logged_in) {
     next({ path: '/channels' })
   } else {
     next()
