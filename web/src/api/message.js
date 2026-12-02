@@ -1,13 +1,13 @@
 import request from './request'
 
 export const messageApi = {
-  list(channelId, params = {}) {
-    return request.get('/messages/room/' + channelId, { params })
+  list(room_id, params = {}) {
+    return request.get('/messages/room/' + room_id, { params })
   },
-  send(channelId, content) {
-    return request.post('/messages', { room_id: channelId, content })
+  send(room_id, content) {
+    return request.post('/messages', { room_id, content })
   },
-  delete(channelId, messageId) {
-    return request.delete('/messages/' + messageId)
+  delete(message_id) {
+    return request.delete('/messages/' + message_id)
   }
 }

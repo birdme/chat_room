@@ -49,7 +49,7 @@ const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 
-const channelId = ref(Number(route.params.id))
+const room_id = ref(Number(route.params.id))
 const channelName = ref("")
 const messages = ref([])
 const inputText = ref("")
@@ -121,7 +121,7 @@ const handleScroll = (e) => {
   const el = e.target
   // 滚动到顶部附近时加载更多
   if (el && el.scrollTop < 30) {
-    loadMoreMessages(channelId.value)
+    loadMoreMessages(room_id.value)
   }
 }
 
@@ -157,7 +157,7 @@ const connectWebSocket = (roomId) => {
     wsConnected.value = false
     stopHeartbeat()
     // 组件卸载后不再重连
-    const current = channelId.value
+    const current = room_id.value
     if (current && !isUnmounted) {
       setTimeout(() => connectWebSocket(current), 3000)
     }
@@ -253,7 +253,7 @@ const sendMessage = async () => {
     ws.send(
       JSON.stringify({
         type: "new_message",
-        room_id: channelId.value,
+        room_id: room_id.value,
         content: text,
       })
     )
@@ -261,7 +261,7 @@ const sendMessage = async () => {
   } else {
     // WebSocket 未连接，降级为 HTTP 发送
     try {
-      await messageApi.send(channelId.value, text)
+      await messageApi.send(room_id.value, text)
       inputText.value = ""
     } catch (err) {
       ElMessage.error(err.message || "发送失败")
@@ -290,7 +290,7 @@ const initRoom = async (roomId) => {
 }
 
 onMounted(() => {
-  initRoom(channelId.value)
+  initRoom(room_id.value)
 })
 
 onUnmounted(() => {
@@ -305,7 +305,7 @@ watch(
       disconnectWebSocket()
       messages.value = []
       const id = Number(newId)
-      channelId.value = id
+      room_id.value = id
       initRoom(id)
     }
   }
