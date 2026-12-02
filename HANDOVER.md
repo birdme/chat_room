@@ -1,162 +1,148 @@
-# 后端项目交接文档
+# 内网聊天室项目交接文档
 
 ## 项目概况
 
-- 项目路径：`D:\chat_room\backend`
-- Python 虚拟环境管理：`uv`（注意：系统 PATH 中无 `uv` 命令，需通过 `C:\Users\unicom\.local\bin\uv` 或完整路径调用）
-- 框架：FastAPI + SQLAlchemy + SQLite
-- 当前状态：服务端可启动，但注册接口 500 错误未解决
-- 最后写入时间：2026-11-19
+| 项目 | 内容 |
+|------|------|
+| 项目路径 | `D:\chat_room` |
+| 技术栈 | Python 3.13 + FastAPI + SQLAlchemy 2.0 + SQLite + Vue 3 + Vite + Element Plus + Pinia |
+| 数据库 | SQLite（`backend/data/chat.db`） |
+| 后端启动 | `cd backend; python -m uvicorn app:create_app --factory --host 127.0.0.1 --port 8000` |
+| 前端启动 | `cd web; npm run dev`（默认 5173） |
+| 最后更新 | 2026-12-02 |
 
-## 已完成的模块
+## 当前已完成的功能
 
-### 1. 项目结构
+### 后端（`backend/`）
 
 ```
 backend/
+├── run.py                    # 启动脚本
 ├── app/
-│   ├── __init__.py
-│   ├── main.py              # FastAPI 应用入口
+│   ├── __init__.py           # create_app() 工厂 + lifespan
 │   ├── api/
-│   │   ├── __init__.py
-│   │   ├── auth.py          # 认证路由（注册/登录/刷新/信息）
-│   │   ├── users.py         # 用户管理路由
-│   │   └── messages.py      # 消息路由（待实现）
-│   ├── core/
-│   │   ├── __init__.py
-│   │   ├── config.py        # 配置（SECRET_KEY, DB URL 等）
-│   │   ├── database.py      # 数据库引擎 + SessionLocal
-│   │   ├── deps.py          # 依赖注入（get_db, get_current_user）
-│   │   ├── middleware.py    # 异常处理中间件 + 日志
-│   │   └── security.py      # JWT 令牌生成/验证 + 密码哈希
-│   ├── models/
-│   │   ├── __init__.py
-│   │   ├── user.py          # User ORM 模型
-│   │   └── message.py       # Message ORM 模型
-│   └── schemas/
-│       ├── __init__.py
-│       ├── user.py          # User Pydantic 模型
-│       └── message.py       # Message Pydantic 模型
-├── pyproject.toml
-└── chat_room.db             # SQLite 数据库（自动生成）
+│   │   ├── auth.py           # 认证 API（register/login/me）
+│   │   ├── room.py           # 聊天室 API（列表/创建/详情/更新/删除/加入/退出/成员/导出）
+│   │   ├── message.py        # 消息 API（发送/列表/搜索/删除/置顶/上传/下载）
+│   │   ├── admin.py          # 管理 API（用户/聊天室管理）
+│   │   ├── private.py        # 私聊 API（导出）
+│   │   └── ws.py             # WebSocket 路由（认证 + 连接管理）
+│   ├── core/                 # 安全/配置/中间件
+│   ├── crud/                 # 数据访问层
+│   ├── models/               # ORM 模型（user/room/message/attachment/private_chat）
+│   ├── schemas/              # Pydantic 模型
+│   ├── services/             # 业务逻辑层
+│   ├── websocket/            # WebSocket 连接管理器/处理器/心跳
+│   └── utils/                # 工具函数（file_lock/file_utils 等）
 ```
 
-### 2. 数据库模型
+已实现的路由：
 
-**User 表**
-- id: Integer, primary key
-- username: String(50), unique, not null
-- password_hash: String(128), not null
-- nickname: String(50), not null
-- email: String(100), nullable
-- avatar: String(200), nullable
-- created_at: DateTime, default=utcnow
-- updated_at: DateTime, onupdate=utcnow
+| 路由前缀 | 文件 | 接口列表 |
+|---------|------|---------|
+| `/api/auth` | `api/auth.py` | POST `/register`, POST `/login`, GET `/me`, PUT `/me` |
+| `/api/rooms` | `api/room.py` | GET 列表, POST 创建, GET `/{id}`, PUT `/{id}`, DELETE `/{id}`, POST `/{id}/join`, POST `/{id}/leave`, GET `/{id}/members`, GET `/{id}/export` |
+| `/api/messages` | `api/message.py` | GET `/room/{room_id}`, POST 发送, GET `/search`, DELETE `/{id}`, POST `/{id}/pin`, POST `/upload`, GET `/files/{id}/info`, GET `/files/{id}/download` |
+| `/api/admin` | `api/admin.py` | GET `/users`, PUT `/users/{id}/status`, GET `/rooms`, PUT `/rooms/{id}/status` |
+| `/api/private` | `api/private.py` | GET `/{target_user_id}/export` |
+| `/ws` | `api/ws.py` | WS `/room/{room_id}`, WS `/private/{private_chat_id}`, WS `/{room_id}`（兼容旧版） |
+| `/api/health` | `app/__init__.py` | GET 健康检查 |
+| `/static` | `app/__init__.py` | 静态文件挂载（UPLOAD_DIR） |
 
-**Message 表**
-- id: Integer, primary key
-- content: Text, not null
-- sender_id: Integer, ForeignKey("users.id")
-- created_at: DateTime, default=utcnow
-- updated_at: DateTime, onupdate=utcnow
-
-### 3. 已实现的路由
-
-| 方法 | 路径 | 功能 | 状态 |
-|------|------|------|------|
-| POST | /api/auth/register | 用户注册 | ❌ 500 错误 |
-| POST | /api/auth/login | 用户登录 | ✅ |
-| POST | /api/auth/refresh | 刷新 Token | ✅ |
-| GET | /api/auth/me | 当前用户信息 | ✅ |
-| PUT | /api/auth/me | 更新当前用户信息 | ✅ |
-| GET | /api/users | 用户列表 | ✅ |
-| GET | /api/users/{user_id} | 用户详情 | ✅ |
-| PUT | /api/users/{user_id} | 更新用户（管理员） | ✅ |
-| DELETE | /api/users/{user_id} | 删除用户（管理员） | ✅ |
-
-
-## 未解决的问题
-
-### 🔴 核心问题：注册接口 500 错误
-
-**现象**：`POST /api/auth/register` 返回 500 Internal Server Error。
-**错误信息**：
+### 前端（`web/`）
 
 ```
-2 validation errors for UserResponse
-created_at
-  Input should be a valid string [type=string_type, input_value=datetime.datetime(...), input_type=datetime]
-updated_at
-  Input should be a valid string [type=string_type, input_value=datetime.datetime(...), input_type=datetime]
+web/
+├── src/
+│   ├── api/                  # API 封装（auth/user/channel/message/request）
+│   ├── components/           # AppLayout.vue（侧边栏 + Tab 切换）
+│   ├── layouts/              # MainLayout.vue
+│   ├── router/               # Vue Router 路由
+│   ├── stores/               # Pinia（user store）
+│   ├── styles/               # 全局样式（app.css）
+│   ├── views/                # 页面（Login/Register/Channels/ChatRoom/Settings）
+│   └── main.js               # 入口
 ```
 
-**根因分析**：
-- `UserResponse` 的 `created_at` 和 `updated_at` 字段类型是 `str`，但 SQLAlchemy ORM 返回的是 `datetime` 对象
-- Pydantic v2 在 `from_attributes=True` + `model_validate()` 时，校验阶段就要求类型匹配 `str`，报错后终止
-- `model_validator(mode="before")` 在这种情况下不会触发（Pydantic v2 内部不走 validator 路径）
+## 本次前端 review 已完成修复（F-01~F-16）
 
-**尝试过的解法**：
-- ❌ `field_serializer`：校验阶段就报错，序列化器没机会运行
-- ❌ `model_validator(mode="before")`：Pydantic v2 的 `from_attributes` + `model_validate` 不走该 validator
-- ❌ 重写 `model_validate` 类方法：但文件热重载没生效，未验证效果
+| 编号 | 问题 | 状态 |
+|------|------|------|
+| F-01 | API 路径不匹配（`/user/password` 不对） | ✅ 已修复（已改为 `/auth/me`） |
+| F-02 | `DELETE /api/rooms/{room_id}` 路由不存在 | ✅ 已修复（后端已补） |
+| F-03 | `/ws` 代理路径与 Nginx 冲突 | ✅ 已修复（补充 Nginx 参考配置 `deploy/nginx.conf.example`） |
+| F-04 | `utils/axios.js` 废弃且指向错误端口 | ✅ 已修复（已删除） |
+| F-05 | `Settings.vue` 修改密码不可用 | ✅ 已修复（F-01 一并修复） |
+| F-06 | WebSocket 发送消息缺少 `room_id` | ✅ 已修复（已显式携带 `room_id`） |
+| F-07 | 聊天历史没有分页 | ✅ 已修复（无限滚动已实现） |
+| F-08 | Router 守卫使用 camelCase `isLoggedIn` | ✅ 已修复（改为 `is_logged_in`） |
+| F-09 | `Friends.vue`/`friend.js` 空文件 | ✅ 已修复（已删除） |
+| F-10 | `message.js` 中 camelCase 参数 | ✅ 已修复（统一 snake_case） |
+| F-11 | 字段命名 snake_case 不一致 | ✅ 已修复（`current_user`、`is_logged_in` 等） |
+| F-12 | `global.css`/`app.scss` 重复 | ✅ 已修复（合并为 app.css） |
+| F-13 | `sender_nickname` 冗余 | ✅ 已修复（移除） |
+| F-14 | `chat.js` 死代码 | ✅ 已修复（已删除） |
+| F-15 | `utils/axios.js` 重复封装 | ✅ 已修复（已删除） |
+| F-16 | `__dirname` 在 ESM 不可用 | ✅ 已修复（vite.config.js 用 fileURLToPath） |
 
-**推荐解法（按推荐程度排序）**：
+## 当前未完成/待办事项
 
-1. ✅ **将字段类型改为 `Optional[datetime]`，在 FastAPI json_encoders 中序列化**（最推荐）
-   - `UserResponse` 中 `created_at` / `updated_at` 类型改为 `datetime`
-   - 在 FastAPI app 初始化时配置 `json_encoders={datetime: lambda v: v.isoformat()}`
-   - 或在 `model_config` 中写 `json_encoders={datetime: lambda v: v.isoformat()}`
+### 🔴 后端待实现
 
-2. ✅ **直接在 auth.py 中手动序列化**（最简单快速）：
-   ```python
-   user_dict = {
-       "id": user.id,
-       "username": user.username,
-       "nickname": user.nickname,
-       "email": user.email,
-       "avatar": user.avatar,
-       "created_at": user.created_at.isoformat() if user.created_at else None,
-       "updated_at": user.updated_at.isoformat() if user.updated_at else None,
-   }
-   return UserResponse(**user_dict)
-   ```
+1. **多终端登录支持**（支持 PC + 手机同时在线）
+   - 需要新增 `login_sessions` 表（含 IP、终端类型、过期时间）
+   - 需要实现 `GET /api/sessions/active` 接口返回在线会话列表
+   - 需要修改 `websocket/manager.py` 支持同用户多连接
+   - 详细设计见 `detailed_design.md` 12.13.3 章节
+   - 前端 `AppLayout.vue` 已在等待该接口，接口未实现时静默失败
 
-3. ✅ **使用 Pydantic v2 的 `model_config` 的 `ser_json_timedelta` 或 coerce 配置**
+2. **私聊功能**（demo 中有私聊窗口，但未实现）
+   - 前端 `AppLayout.vue` 侧的"用户列表"已预留点击入口
+   - 仅后端有 `/api/private/{target_user_id}/export` 导出接口
+   - WebSocket `/ws/private/{private_chat_id}` 已有后端支持
 
-### 🔴 次要问题：服务器热重载未开启
+3. **文件消息展示**（demo 中有 📎 按钮）
+   - 前端 `ChatRoom.vue` 已加了文件上传按钮，但上传后消息列表未显示
+   - 需要支持在消息列表中显示文件消息
 
-- 原启动命令无 `--reload` 参数，导致代码修改后需手动重启
-- 系统 PATH 中没有 `uv` 命令，需通过完整路径 `C:\\Users\\unicom\\.local\\bin\\uv` 启动
-- 启动命令示例：`C:\\Users\\unicom\\.local\\bin\\uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000`
+4. **欢迎页**（demo 中有欢迎页）
+   - 当前 `/` 重定向到 `/channels`，需改为欢迎页
 
-### 🟡 未实现功能
+### 🟡 前端待完善
 
-- 消息相关 API（`app/api/messages.py`）已创建路由框架但未实现具体逻辑
-  - `GET /api/messages` - 获取消息列表
-  - `POST /api/messages` - 发送消息
-  - `PUT /api/messages/{message_id}` - 编辑消息
-  - `DELETE /api/messages/{message_id}` - 删除消息
-- WebSocket 实时通信（如需要）
-- 前端页面（当前只有后端 API）
+1. **欢迎页** — demo 中有欢迎页，当前直接展示频道列表
+2. **侧边栏"用户列表"** — 依赖后端 `GET /api/sessions/active` 接口
+3. **私聊窗口** — 点击用户列表中的用户未进入私聊（只提示"待实现"）
+4. **文件消息显示** — 文件上传后只在数据库记录，不在消息列表显示
+5. **消息列表分页** — 已实现无限滚动加载更多，但是否有全量记录确认
+6. **WebSocket 多终端支持** — 需要修改后端以支持多终端
 
 ## 启动方式
 
-```powershell
-cd D:\\chat_room\\backend
-C:\\Users\\unicom\\.local\\bin\\uv run uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+### 后端
+```
+cd D:\chat_room\backend
+python -m uvicorn app:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
-## 测试方式
-
-```powershell
-$body = @{
-    username="testuser1"
-    password="test123456"
-    nickname="测试用户"
-    email="test@example.com"
-} | ConvertTo-Json
-Invoke-WebRequest -Uri "http://localhost:8000/api/auth/register" -Method Post -Body $body -ContentType "application/json"
+### 前端
 ```
+cd D:\chat_room\web
+npm run dev
+```
+
+## 测试验收
+
+- 登录 → 注册 → 进入聊天室 → 发消息 → 发送文件 → 导出聊天记录 → 成员列表 → 删除聊天室
+- 多终端登录：PC + 手机同时登录同一账号，不互相踢出
+- 在线会话列表：显示不同终端 IP
+
+## 项目规则
+
+- 字段命名：全项目 snake_case（后端 + 前端统一）
+- Git 分支：master
+- 提交格式：`type: 描述`（feat/fix/docs/style/refactor/perf/test）
+- 不维护 CHANGELOG.md，只更新 `project_status.md`
 
 ---
-*文档生成时间：2026-11-19*
+*交接文档更新时间：2026-12-02*
