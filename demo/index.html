@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>内网聊天室</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <!-- 登录/注册页面 -->
+    <div id="auth-page" class="page active">
+        <div class="auth-container">
+            <div class="auth-box">
+                <h1>内网聊天室</h1>
+                <div class="auth-tabs">
+                    <button class="tab-btn active" data-tab="login">登录</button>
+                    <button class="tab-btn" data-tab="register">注册</button>
+                </div>
+                
+                <!-- 登录表单 -->
+                <form id="login-form" class="auth-form active">
+                    <div class="form-group">
+                        <label>邮箱</label>
+                        <input type="email" placeholder="请输入邮箱" value="zhangsan@chinaunicom.cn">
+                    </div>
+                    <div class="form-group">
+                        <label>密码</label>
+                        <input type="password" placeholder="请输入密码" value="123456">
+                    </div>
+                    <button type="submit" class="btn-primary">登录</button>
+                </form>
+                
+                <!-- 注册表单 -->
+                <form id="register-form" class="auth-form">
+                    <div class="form-group">
+                        <label>邮箱</label>
+                        <input type="email" placeholder="请输入邮箱 (@chinaunicom.cn)">
+                    </div>
+                    <div class="form-group">
+                        <label>用户名</label>
+                        <input type="text" placeholder="请输入用户名">
+                    </div>
+                    <div class="form-group">
+                        <label>密码</label>
+                        <input type="password" placeholder="请输入密码 (6-20位)">
+                    </div>
+                    <div class="form-group">
+                        <label>确认密码</label>
+                        <input type="password" placeholder="请再次输入密码">
+                    </div>
+                    <button type="submit" class="btn-primary">注册</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- 主聊天界面 -->
+    <div id="main-page" class="page">
+        <div class="main-layout">
+            <!-- 侧边栏 -->
+            <aside class="sidebar">
+                <div class="user-info">
+                    <div class="avatar">张</div>
+                    <div class="user-detail">
+                        <span class="username">张三</span>
+                        <span class="status online">在线</span>
+                    </div>
+                    <button class="btn-logout" title="退出登录">🚪</button>
+                </div>
+                
+                <div class="sidebar-tabs">
+                    <button class="sidebar-tab active" data-panel="users">用户列表</button>
+                    <button class="sidebar-tab" data-panel="rooms">聊天室</button>
+                </div>
+                
+                <!-- 在线用户列表 -->
+                <div id="users-panel" class="sidebar-panel active">
+                    <div class="panel-header">
+                        <span>在线用户</span>
+                        <span class="online-count">4</span>
+                    </div>
+                    <ul class="user-list">
+                        <li class="user-item" data-user-id="2">
+                            <div class="avatar sm">李</div>
+                            <div class="user-detail">
+                                <span class="username">李四</span>
+                                <span class="status-dot online"></span>
+                            </div>
+                        </li>
+                        <li class="user-item" data-user-id="3">
+                            <div class="avatar sm" style="background: #67c23a;">王</div>
+                            <div class="user-detail">
+                                <span class="username">王五</span>
+                                <span class="status-dot online"></span>
+                            </div>
+                        </li>
+                        <li class="user-item" data-user-id="4">
+                            <div class="avatar sm" style="background: #e6a23c;">赵</div>
+                            <div class="user-detail">
+                                <span class="username">赵六</span>
+                                <span class="status-dot online"></span>
+                            </div>
+                        </li>
+                        <li class="user-item" data-user-id="5">
+                            <div class="avatar sm" style="background: #909399;">孙</div>
+                            <div class="user-detail">
+                                <span class="username">孙七</span>
+                                <span class="status-dot offline"></span>
+                            </div>
+                        </li>
+                    </ul>
+                </div>
+                
+                <!-- 聊天室列表 -->
+                <div id="rooms-panel" class="sidebar-panel">
+                    <div class="panel-header">
+                        <span>聊天室</span>
+                        <button class="btn-add" id="create-room-btn" title="创建聊天室">+</button>
+                    </div>
+                    <ul class="room-list">
+                        <li class="room-item active" data-room-id="1">
+                            <span class="room-icon">💬</span>
+                            <div class="room-detail">
+                                <span class="room-name">技术交流</span>
+                                <span class="room-members">5人</span>
+                            </div>
+                        </li>
+                        <li class="room-item" data-room-id="2">
+                            <span class="room-icon">💬</span>
+                            <div class="room-detail">
+                                <span class="room-name">休闲娱乐</span>
+                                <span class="room-members">3人</span>
+                            </div>
+                        </li>
+                        <li class="room-item" data-room-id="3">
+                            <span class="room-icon">💬</span>
+                            <div class="room-detail">
+                                <span class="room-name">项目讨论</span>
+                                <span class="room-members">8人</span>
+                            </div>
+                        </li>
+                    </ul>
+                </div>
+            </aside>
+            
+            <!-- 聊天区域 -->
+            <main class="chat-area">
+                <!-- 欢迎页面 -->
+                <div id="welcome-panel" class="chat-panel active">
+                    <div class="welcome-content">
+                        <div class="welcome-icon">💬</div>
+                        <h2>欢迎使用内网聊天室</h2>
+                        <p>选择左侧的用户发起私聊，或加入聊天室开始群聊</p>
+                    </div>
+                </div>
+                
+                <!-- 私聊窗口 -->
+                <div id="private-chat-panel" class="chat-panel">
+                    <div class="chat-header">
+                        <div class="chat-title">
+                            <span class="avatar sm">李</span>
+                            <span>李四</span>
+                            <span class="status-dot online"></span>
+                        </div>
+                        <div class="chat-actions">
+                            <button title="导出聊天记录">📥</button>
+                            <button title="更多">⋯</button>
+                        </div>
+                    </div>
+                    <div class="chat-messages" id="private-messages">
+                        <div class="message received">
+                            <div class="avatar">李</div>
+                            <div class="message-content">
+                                <div class="message-header">
+                                    <span class="sender">李四</span>
+                                    <span class="time">10:30</span>
+                                </div>
+                                <div class="message-body">你好！有什么可以帮你的？</div>
+                            </div>
+                        </div>
+                        <div class="message sent">
+                            <div class="message-content">
+                                <div class="message-header">
+                                    <span class="sender">我</span>
+                                    <span class="time">10:31</span>
+                                </div>
+                                <div class="message-body">你好，我想咨询一下项目的问题</div>
+                            </div>
+                            <div class="avatar">张</div>
+                        </div>
+                        <div class="message received">
+                            <div class="avatar">李</div>
+                            <div class="message-content">
+                                <div class="message-header">
+                                    <span class="sender">李四</span>
+                                    <span class="time">10:32</span>
+                                </div>
+                                <div class="message-body">好的，请说</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="chat-input">
+                        <button class="btn-attach" title="发送文件">📎</button>
+                        <input type="text" placeholder="输入消息..." id="private-input">
+                        <button class="btn-send" id="private-send">发送</button>
+                    </div>
+                </div>
+                
+                <!-- 聊天室窗口 -->
+                <div id="room-chat-panel" class="chat-panel">
+                    <div class="chat-header">
+                        <div class="chat-title">
+                            <span class="room-icon">💬</span>
+                            <span>技术交流</span>
+                            <span class="member-count">(5人)</span>
+                        </div>
+                        <div class="chat-actions">
+                            <button title="成员列表">👥</button>
+                            <button title="导出聊天记录">📥</button>
+                            <button title="更多">⋯</button>
+                        </div>
+                    </div>
+                    <div class="chat-messages" id="room-messages">
+                        <div class="message system">
+                            <div class="message-content">欢迎来到"技术交流"聊天室</div>
+                        </div>
+                        <div class="message received">
+                            <div class="avatar" style="background: #67c23a;">王</div>
+                            <div class="message-content">
+                                <div class="message-header">
+                                    <span class="sender">王五</span>
+                                    <span class="time">10:28</span>
+                                </div>
+                                <div class="message-body">大家早上好！</div>
+                            </div>
+                        </div>
+                        <div class="message received">
+                            <div class="avatar" style="background: #e6a23c;">赵</div>
+                            <div class="message-content">
+                                <div class="message-header">
+                                    <span class="sender">赵六</span>
+                                    <span class="time">10:29</span>
+                                </div>
+                                <div class="message-body">早上好！昨天那个问题解决了吗？</div>
+                            </div>
+                        </div>
+                        <div class="message sent">
+                            <div class="message-content">
+                                <div class="message-header">
+                                    <span class="sender">我</span>
+                                    <span class="time">10:30</span>
+                                </div>
+                                <div class="message-body">还没呢，正在排查</div>
+                            </div>
+                            <div class="avatar">张</div>
+                        </div>
+                        <div class="message received">
+                            <div class="avatar" style="background: #67c23a;">王</div>
+                            <div class="message-content">
+                                <div class="message-header">
+                                    <span class="sender">王五</span>
+                                    <span class="time">10:31</span>
+                                </div>
+                                <div class="message-body">需要帮忙吗？我下午有空</div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="chat-input">
+                        <button class="btn-attach" title="发送文件">📎</button>
+                        <input type="text" placeholder="输入消息..." id="room-input">
+                        <button class="btn-send" id="room-send">发送</button>
+                    </div>
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <!-- 创建聊天室弹窗 -->
+    <div id="create-room-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>创建聊天室</h3>
+                <button class="modal-close">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>聊天室名称</label>
+                    <input type="text" placeholder="请输入聊天室名称 (1-50字)" id="room-name-input">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn-secondary modal-close">取消</button>
+                <button class="btn-primary" id="confirm-create-room">创建</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
