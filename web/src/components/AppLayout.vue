@@ -1,45 +1,195 @@
 <template>
   <el-container class="app-layout">
-    <el-aside :width="collapsed ? '64px' : '240px'" class="app-sidebar">
+    <el-aside :width="'240px'" class="app-sidebar">
       <div class="sidebar-header">
-        <h2 v-if="!collapsed" class="logo-text">聊天室</h2>
-        <span v-else class="logo-mini">聊</span>
-        <el-button
-          :icon="collapsed ? Expand : Fold"
-          size="small"
-          class="toggle-btn"
-          @click="collapsed = !collapsed"
-        />
+        <h2 class="logo-text">内网聊天室</h2>
       </div>
-      <el-menu
-        :collapse="collapsed"
-        :router="true"
-        :default-active="route.path"
-        class="sidebar-menu"
-      >
-        <el-menu-item index="/channels">
-          <el-icon><ChatDotSquare /></el-icon>
-          <template #title>频道列表</template>
-        </el-menu-item>
-        <el-menu-item index="/settings">
-          <el-icon><Setting /></el-icon>
-          <template #title>系统设置</template>
-        </el-menu-item>
-      </el-menu>
+
+      <!-- 侧边栏 Tab 切换：用户列表 / 聊天室 -->
+      <div class="sidebar-tabs">
+        <button
+          class="sidebar-tab"
+          :class="{ active: activePanel === 'users' }"
+          @click="activePanel = 'users'"
+        >
+          用户列表
+        </button>
+        <button
+          class="sidebar-tab"
+          :class="{ active: activePanel === 'rooms' }"
+          @click="activePanel = 'rooms'"
+        >
+          聊天室
+        </button>
+      </div>
+
+      <!-- 用户列表面板 -->
+      <div v-if="activePanel === 'users'" class="sidebar-panel">
+        <div class="panel-header">
+          <span>在线会话</span>
+          <span class="panel-count">{{ online_users.length }}</span>
+        </div>
+        <div class="user-list">
+          <div
+            v-for="item in online_users"
+            :key="`${item.user_id}-${item.ip}`"
+            class="user-item"
+            :class="{ active: route.path === `/chat/${item.user_id}` }"
+            @click="enterUserChat(item)"
+          >
+            <div class="user-avatar" :style="{ background: avatarColor(item.user_id) }">
+              {{ (item.nickname || '?')[0] }}
+            </div>
+            <div class="user-detail">
+              <span class="user-name">{{ item.nickname || item.username }}</span>
+              <span class="user-status" :class="item.is_online ? 'online' : 'offline'">
+                ●
+              </span>
+              <span class="user-terminal" v-if="item.is_online">
+                [{{ item.terminal_type }} {{ item.ip }}]
+              </span>
+            </div>
+          </div>
+          <div v-if="!online_users.length" class="empty-hint">
+            暂无在线用户
+          </div>
+        </div>
+      </div>
+
+      <!-- 聊天室列表面板 -->
+      <div v-if="activePanel === 'rooms'" class="sidebar-panel">
+        <div class="panel-header">
+          <span>聊天室</span>
+          <el-button
+            type="primary"
+            size="small"
+            :icon="Plus"
+            circle
+            @click="showCreateRoom = true"
+          />
+        </div>
+        <div class="room-list">
+          <div
+            v-for="room in channels"
+            :key="room.id"
+            class="room-item"
+            :class="{ active: route.path === `/chat/${room.id}` }"
+            @click="router.push(`/chat/${room.id}`)"
+          >
+            <span class="room-icon">💬</span>
+            <div class="room-detail">
+              <span class="room-name">{{ room.name }}</span>
+              <span class="room-members">{{ room.member_count }}人</span>
+            </div>
+          </div>
+          <div v-if="!channels.length" class="empty-hint">暂无聊天室</div>
+        </div>
+      </div>
     </el-aside>
+
     <el-container class="app-main">
       <router-view />
     </el-container>
+
+    <!-- 创建聊天室弹窗 -->
+    <el-dialog v-model="showCreateRoom" title="创建聊天室" width="400px">
+      <el-form :model="create_form" label-width="80px">
+        <el-form-item label="名称" required>
+          <el-input v-model="create_form.name" placeholder="请输入聊天室名称" />
+        </el-form-item>
+        <el-form-item label="描述">
+          <el-input v-model="create_form.description" type="textarea" :rows="3" placeholder="选填" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showCreateRoom = false">取消</el-button>
+        <el-button type="primary" @click="handleCreateRoom">确定</el-button>
+      </template>
+    </el-dialog>
   </el-container>
 </template>
 
 <script setup>
-import { ref } from 'vue'
-import { useRoute } from 'vue-router'
-import { Expand, Fold, ChatDotSquare, Setting } from '@element-plus/icons-vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import { Plus } from '@element-plus/icons-vue'
+import { useUserStore } from '@/stores/user'
+import { channelApi } from '@/api/channel'
 
 const route = useRoute()
-const collapsed = ref(false)
+const router = useRouter()
+const userStore = useUserStore()
+
+const activePanel = ref('users')
+const online_users = ref([])
+const channels = ref([])
+const showCreateRoom = ref(false)
+const create_form = ref({ name: '', description: '' })
+
+const avatar_colors = ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#909399', '#9254de', '#36a3f7']
+
+const avatarColor = (id) => {
+  return avatar_colors[id % avatar_colors.length]
+}
+
+const fetchChannels = async () => {
+  try {
+    const res = await channelApi.list()
+    channels.value = res || []
+  } catch (err) {
+    // ignore
+  }
+}
+
+const fetchOnlineUsers = async () => {
+  // 在线会话列表：等待后端实现 `GET /api/sessions/active` 接口后自动填充
+  // 当前接口未实现时静默失败
+  try {
+    const token = localStorage.getItem('token')
+    const res = await fetch('/api/sessions/active', {
+      headers: { Authorization: `Bearer ${token}` }
+    })
+    if (res.ok) {
+      online_users.value = await res.json()
+    }
+  } catch {
+    // ignore - 接口未实现
+  }
+}
+
+const enterUserChat = (user) => {
+  // TODO: 私聊功能待实现
+  ElMessage.info(`发起与 ${user.nickname || user.username} 的私聊（待实现）`)
+}
+
+const handleCreateRoom = async () => {
+  if (!create_form.value.name.trim()) {
+    ElMessage.warning('请输入聊天室名称')
+    return
+  }
+  try {
+    await channelApi.create(create_form.value)
+    ElMessage.success('创建成功')
+    showCreateRoom.value = false
+    create_form.value = { name: '', description: '' }
+    await fetchChannels()
+  } catch (err) {
+    ElMessage.error(err.message || '创建失败')
+  }
+}
+
+let timer = null
+onMounted(() => {
+  fetchChannels()
+  fetchOnlineUsers()
+  // 每 15 秒刷新在线用户
+  timer = setInterval(fetchOnlineUsers, 15000)
+})
+
+onUnmounted(() => {
+  if (timer) clearInterval(timer)
+})
 </script>
 
 <style scoped>
@@ -47,40 +197,161 @@ const collapsed = ref(false)
   height: 100vh;
 }
 .app-sidebar {
-  background-color: #304156;
-  transition: width 0.3s;
+  background-color: #f5f5f5;
+  border-right: 1px solid #e4e7ed;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 .sidebar-header {
   height: 56px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 0 12px;
-  border-bottom: 1px solid rgba(255,255,255,0.1);
+  padding: 0 16px;
+  border-bottom: 1px solid #e4e7ed;
+  background: #fff;
 }
 .logo-text {
-  color: #fff;
+  color: #303133;
   font-size: 18px;
+  font-weight: 600;
   white-space: nowrap;
 }
-.logo-mini {
-  color: #fff;
-  font-size: 20px;
-  font-weight: bold;
+.sidebar-tabs {
+  display: flex;
+  height: 44px;
+  border-bottom: 1px solid #e4e7ed;
+  background: #fff;
 }
-.toggle-btn {
-  background: transparent;
+.sidebar-tab {
+  flex: 1;
   border: none;
+  background: transparent;
+  font-size: 14px;
+  color: #606266;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+.sidebar-tab:hover {
+  color: #409eff;
+}
+.sidebar-tab.active {
+  color: #409eff;
+  font-weight: 600;
+  border-bottom: 2px solid #409eff;
+}
+.sidebar-panel {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+.panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 16px;
+  font-size: 14px;
+  color: #606266;
+}
+.panel-count {
+  color: #909399;
+  font-size: 13px;
+}
+.user-list, .room-list {
+  list-style: none;
+}
+.user-item, .room-item {
+  display: flex;
+  align-items: center;
+  padding: 8px 16px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.user-item:hover, .room-item:hover {
+  background-color: #e4e7ed;
+}
+.user-item.active, .room-item.active {
+  background-color: #d9ecff;
+}
+.user-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   color: #fff;
   font-size: 16px;
+  font-weight: 600;
+  margin-right: 10px;
+  flex-shrink: 0;
 }
-.sidebar-menu {
-  border-right: none;
+.user-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.user-name {
+  font-size: 14px;
+  color: #303133;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-status {
+  font-size: 10px;
+  margin-top: 2px;
+}
+.user-status.online {
+  color: #67c23a;
+}
+.user-status.offline {
+  color: #c0c4cc;
+}
+.user-terminal {
+  font-size: 12px;
+  color: #909399;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.room-item {
+  display: flex;
+  align-items: center;
+}
+.room-icon {
+  font-size: 16px;
+  margin-right: 10px;
+}
+.room-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.room-name {
+  font-size: 14px;
+  color: #303133;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.room-members {
+  font-size: 12px;
+  color: #909399;
+  margin-top: 2px;
+}
+.empty-hint {
+  text-align: center;
+  color: #909399;
+  font-size: 13px;
+  padding: 20px;
 }
 .app-main {
   background-color: #f5f5f5;
-  overflow: auto;
+  overflow: hidden;
 }
 </style>

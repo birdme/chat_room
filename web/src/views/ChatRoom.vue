@@ -3,11 +3,27 @@
     <div class="chat-header">
       <el-button :icon="ArrowLeft" size="small" @click="goBack">返回</el-button>
       <h3>{{ channel_name }}</h3>
-      <el-tag v-if="ws_connected" type="success" size="small" effect="dark">实时</el-tag>
-      <el-tag v-else type="danger" size="small" effect="dark">离线</el-tag>
       <el-tag v-if="online_count !== null" type="info" size="small" effect="plain">
         {{ online_count }} 人在线
       </el-tag>
+      <div class="chat-actions">
+        <el-button
+          type="primary"
+          size="small"
+          :icon="User"
+          circle
+          @click="showMembers = true"
+          title="成员列表"
+        />
+        <el-button
+          type="primary"
+          size="small"
+          :icon="Download"
+          circle
+          @click="exportMessages"
+          title="导出聊天记录"
+        />
+      </div>
     </div>
 
     <div class="messages" ref="messagesRef" @scroll="handleScroll">
@@ -21,6 +37,13 @@
     </div>
 
     <div class="chat-input">
+      <el-button :icon="Paperclip" circle size="small" @click="file_input_ref?.click()" title="发送文件" />
+      <input
+        ref="file_input_ref"
+        type="file"
+        style="display: none"
+        @change="handleFileUpload"
+      />
       <el-input
         v-model="inputText"
         type="textarea"
@@ -33,6 +56,18 @@
         发送
       </el-button>
     </div>
+
+    <!-- 成员列表弹窗 -->
+    <el-dialog v-model="showMembers" title="成员列表" width="400px">
+      <div class="member-list">
+        <div v-for="m in members" :key="m.id" class="member-item">
+          <div class="user-avatar" :style="{ background: avatarColor(m.id) }">
+            {{ (m.nickname || m.username || '?')[0] }}
+          </div>
+          <span class="member-name">{{ m.nickname || m.username }}</span>
+        </div>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -40,10 +75,11 @@
 import { ref, onMounted, onUnmounted, nextTick, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { ElMessage } from "element-plus"
-import { ArrowLeft } from "@element-plus/icons-vue"
+import { ArrowLeft, User, Download, Paperclip } from "@element-plus/icons-vue"
 import { useUserStore } from "@/stores/user"
 import { channelApi } from "@/api/channel"
 import { messageApi } from "@/api/message"
+import request from "@/api/request"
 
 const route = useRoute()
 const router = useRouter()
@@ -59,6 +95,9 @@ const online_count = ref(null)
 const PAGE_SIZE = 50
 const hasMore = ref(true)
 const loadingMore = ref(false)
+const showMembers = ref(false)
+const members = ref([])
+const file_input_ref = ref(null)
 
 let ws = null
 let heartbeatTimer = null
@@ -74,6 +113,12 @@ const formatTime = (ts) => {
     minute: "2-digit",
     second: "2-digit",
   })
+}
+
+const avatarColors = ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#909399', '#9254de', '#36a3f7']
+
+const avatarColor = (id) => {
+  return avatarColors[id % avatarColors.length]
 }
 
 const scrollToBottom = async () => {
@@ -122,6 +167,49 @@ const handleScroll = (e) => {
   // 滚动到顶部附近时加载更多
   if (el && el.scrollTop < 30) {
     loadMoreMessages(room_id.value)
+  }
+}
+
+const exportMessages = async () => {
+  try {
+    const res = await request.get(`/rooms/${room_id.value}/export`, { responseType: 'blob' })
+    const blob = new Blob([res])
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `room_${room_id.value}_chats.txt`
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch (err) {
+    ElMessage.error(err.message || '导出失败')
+  }
+}
+
+const fetchMembers = async () => {
+  try {
+    const res = await request.get(`/rooms/${room_id.value}/members`)
+    members.value = res || []
+  } catch {
+    members.value = []
+  }
+}
+
+const handleFileUpload = async (e) => {
+  const file = e.target.files?.[0]
+  if (!file) return
+  
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('room_id', room_id.value)
+  
+  try {
+    await request.post('/messages/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+    ElMessage.success('文件上传成功')
+    e.target.value = ''
+  } catch (err) {
+    ElMessage.error(err.message || '上传失败')
   }
 }
 
@@ -287,6 +375,7 @@ const initRoom = async (roomId) => {
   }
   await loadMoreMessages(roomId)
   connectWebSocket(roomId)
+  fetchMembers()
 }
 
 onMounted(() => {
@@ -379,5 +468,37 @@ watch(
 }
 .chat-input .el-textarea {
   flex: 1;
+}
+.chat-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.member-list {
+  max-height: 400px;
+  overflow-y: auto;
+}
+.member-item {
+  display: flex;
+  align-items: center;
+  padding: 8px 16px;
+  border-bottom: 1px solid #ebeef5;
+}
+.user-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  margin-right: 10px;
+  flex-shrink: 0;
+}
+.member-name {
+  font-size: 14px;
+  color: #303133;
 }
 </style>
