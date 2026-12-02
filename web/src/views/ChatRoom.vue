@@ -13,7 +13,7 @@
     <div class="messages" ref="messagesRef" @scroll="handleScroll">
       <div v-for="msg in messages" :key="msg.id" class="message-item" :class="{ self: msg.is_self }">
         <div class="msg-meta">
-          <span class="msg-user">{{ msg.sender_name || msg.sender_nickname }}</span>
+          <span class="msg-user">{{ msg.sender_name }}</span>
           <span class="msg-time">{{ formatTime(msg.created_at) }}</span>
         </div>
         <div class="msg-content">{{ msg.content }}</div>
