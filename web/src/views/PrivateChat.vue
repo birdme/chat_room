@@ -1,0 +1,301 @@
+<template>
+  <div class="private-chat">
+    <div class="chat-header">
+      <el-button :icon="ArrowLeft" size="small" @click="goBack">返回</el-button>
+      <div class="chat-title">
+        <div class="user-avatar" :style="{ background: avatarColor(target_user_id, 1) }">
+          {{ (target_user?.nickname || target_user?.username || '?')[0] }}
+        </div>
+        <span>{{ target_user?.nickname || target_user?.username || '未知用户' }}</span>
+        <span class="status-dot online" :class="{ offline: !online }">●</span>
+      </div>
+    </div>
+
+    <div class="messages" ref="messagesRef">
+      <div v-for="msg in messages" :key="msg.id" class="message-item" :class="{ self: msg.is_self }">
+        <div class="msg-meta">
+          <span class="msg-user">{{ msg.sender_name }}</span>
+          <span class="msg-time">{{ formatTime(msg.created_at) }}</span>
+        </div>
+        <div class="msg-content">{{ msg.content }}</div>
+      </div>
+    </div>
+
+    <div class="chat-input">
+      <el-input
+        v-model="inputText"
+        type="textarea"
+        :rows="2"
+        placeholder="输入消息..."
+        resize="none"
+        @keydown.enter.ctrl="sendMessage"
+      />
+      <el-button type="primary" :disabled="!inputText.trim()" @click="sendMessage" style="margin-left: 12px">
+        发送
+      </el-button>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, onMounted, onUnmounted, nextTick, watch } from "vue"
+import { useRoute, useRouter } from "vue-router"
+import { ElMessage } from "element-plus"
+import { ArrowLeft } from "@element-plus/icons-vue"
+import { useUserStore } from "@/stores/user"
+import request from "@/api/request"
+
+const route = useRoute()
+const router = useRouter()
+const userStore = useUserStore()
+
+const target_user_id = ref(Number(route.params.userId))
+const target_user = ref(null)
+const private_chat_id = ref(null)
+const messages = ref([])
+const inputText = ref("")
+const messagesRef = ref(null)
+const online = ref(true)
+
+let ws = null
+let isUnmounted = false
+
+const avatarColors = ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#909399', '#9254de', '#36a3f7']
+
+const avatarColor = (id, offset = 0) => {
+  return avatarColors[(id + offset) % avatarColors.length]
+}
+
+const formatTime = (ts) => {
+  if (!ts) return ""
+  const d = new Date(ts)
+  return d.toLocaleString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  })
+}
+
+const scrollToBottom = async () => {
+  await nextTick()
+  const el = messagesRef.value
+  if (el) el.scrollTop = el.scrollHeight
+}
+
+const initChat = async () => {
+  try {
+    const res = await request.get(`/private/${target_user_id.value}`)
+    private_chat_id.value = res.private_chat_id
+    target_user.value = {
+      id: res.target_user_id,
+      nickname: res.target_nickname,
+      username: res.target_username,
+      avatar: res.target_avatar,
+    }
+    await connectWebSocket(private_chat_id.value)
+  } catch (err) {
+    ElMessage.error(err.message || '初始化私聊失败')
+  }
+}
+
+const getWebSocketUrl = (chatId) => {
+  const token = localStorage.getItem("token")
+  const proto = location.protocol === "https:" ? "wss:" : "ws:"
+  return `${proto}//${location.host}/ws/private/${chatId}?token=${token}`
+}
+
+const connectWebSocket = (chatId) => {
+  disconnectWebSocket()
+  const url = getWebSocketUrl(chatId)
+  ws = new WebSocket(url)
+
+  ws.onopen = () => {
+    online.value = true
+  }
+
+  ws.onmessage = (event) => {
+    try {
+      const data = JSON.parse(event.data)
+      handleWsMessage(data)
+    } catch {
+      // ignore
+    }
+  }
+
+  ws.onclose = () => {
+    online.value = false
+  }
+
+  ws.onerror = () => {
+    online.value = false
+  }
+}
+
+const disconnectWebSocket = () => {
+  if (ws) {
+    ws.onclose = null
+    ws.close()
+    ws = null
+  }
+}
+
+const handleWsMessage = (data) => {
+  switch (data.type) {
+    case "connected":
+      online.value = true
+      break
+    case "new_message": {
+      const msg = data.message
+      if (msg) {
+        const me = userStore.current_user
+        msg.is_self = me && (msg.sender_id === me.id)
+        const exists = messages.value.some((m) => m.id === msg.id)
+        if (!exists) {
+          messages.value.push(msg)
+          scrollToBottom()
+        }
+      }
+      break
+    }
+    case "error":
+      ElMessage.warning(data.message || "WebSocket 错误")
+      break
+    default:
+      break
+  }
+}
+
+const sendMessage = () => {
+  const text = inputText.value.trim()
+  if (!text) return
+
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({
+      type: "new_message",
+      private_chat_id: private_chat_id.value,
+      content: text,
+    }))
+    inputText.value = ""
+  } else {
+    ElMessage.warning("连接未建立，请稍后重试")
+  }
+}
+
+const goBack = () => {
+  router.push("/channels")
+}
+
+onMounted(() => {
+  initChat()
+})
+
+onUnmounted(() => {
+  isUnmounted = true
+  disconnectWebSocket()
+})
+
+watch(
+  () => route.params.userId,
+  (newId) => {
+    if (newId) {
+      disconnectWebSocket()
+      messages.value = []
+      target_user_id.value = Number(newId)
+      initChat()
+    }
+  }
+)
+</script>
+
+<style scoped>
+.private-chat {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+}
+.chat-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #e4e7ed;
+  background: #fff;
+}
+.chat-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.chat-title .user-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.status-dot {
+  font-size: 14px;
+}
+.status-dot.online {
+  color: #67c23a;
+}
+.status-dot.offline {
+  color: #c0c4cc;
+}
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  background: #f5f7fa;
+}
+.message-item {
+  margin-bottom: 12px;
+}
+.message-item.self {
+  text-align: right;
+}
+.msg-meta {
+  margin-bottom: 4px;
+}
+.msg-user {
+  font-weight: 600;
+  font-size: 13px;
+  color: #409eff;
+}
+.msg-time {
+  margin-left: 8px;
+  font-size: 12px;
+  color: #909399;
+}
+.msg-content {
+  display: inline-block;
+  max-width: 70%;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  font-size: 14px;
+  line-height: 1.6;
+  word-break: break-word;
+  text-align: left;
+}
+.message-item.self .msg-content {
+  background: #d9ecff;
+}
+.chat-input {
+  display: flex;
+  align-items: center;
+  padding: 12px 16px;
+  border-top: 1px solid #e4e7ed;
+  background: #fff;
+}
+.chat-input .el-textarea {
+  flex: 1;
+}
+</style>

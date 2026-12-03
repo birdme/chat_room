@@ -32,6 +32,12 @@ const routes = [
         props: true
       },
       {
+        path: 'private/:userId',
+        name: 'PrivateChat',
+        component: () => import('@/views/PrivateChat.vue'),
+        props: true
+      },
+      {
         path: 'settings',
         name: 'Settings',
         component: () => import('@/views/Settings.vue')

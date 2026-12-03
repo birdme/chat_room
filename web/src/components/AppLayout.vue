@@ -185,8 +185,7 @@ const fetchOnlineUsers = async () => {
 }
 
 const enterUserChat = (user) => {
-  // TODO: 私聊功能待实现
-  ElMessage.info(`发起与 ${user.nickname || user.username} 的私聊（待实现）`)
+  router.push(`/private/${user.user_id}`)
 }
 
 const handleCreateRoom = async () => {
