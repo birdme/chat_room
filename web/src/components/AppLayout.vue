@@ -2,7 +2,33 @@
   <el-container class="app-layout">
     <el-aside :width="'240px'" class="app-sidebar">
       <div class="sidebar-header">
-        <h2 class="logo-text">内网聊天室</h2>
+        <div class="user-avatar" :style="{ background: avatarColor(userStore.current_user?.id || 0) }">
+          {{ (userStore.current_user?.nickname || userStore.current_user?.username || '?')[0] }}
+        </div>
+        <div class="user-detail">
+          <span class="user-name">{{ userStore.current_user?.nickname || userStore.current_user?.username || '未登录' }}</span>
+          <span class="user-status online">● 在线</span>
+        </div>
+        <div class="user-actions">
+          <el-button
+            type="text"
+            size="small"
+            :icon="Setting"
+            @click="router.push('/settings')"
+            title="系统设置"
+            class="header-btn"
+          />
+          <el-button
+            type="text"
+            size="small"
+            @click="handleLogout"
+            title="退出登录"
+            class="header-btn"
+            style="color: #f56c6c"
+          >
+            🚪
+          </el-button>
+        </div>
       </div>
 
       <!-- 侧边栏 Tab 切换：用户列表 / 聊天室 -->
@@ -112,8 +138,8 @@
 <script setup>
 import { ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus, Setting } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { channelApi } from '@/api/channel'
 
@@ -179,6 +205,21 @@ const handleCreateRoom = async () => {
   }
 }
 
+const handleLogout = async () => {
+  try {
+    await ElMessageBox.confirm('确定退出登录？', '提示', {
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
+    userStore.logout()
+    ElMessage.success('已退出')
+    router.push('/login')
+  } catch {
+    // cancelled
+  }
+}
+
 let timer = null
 onMounted(() => {
   fetchChannels()
@@ -207,16 +248,43 @@ onUnmounted(() => {
   height: 56px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 0 16px;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 0 10px;
   border-bottom: 1px solid #e4e7ed;
   background: #fff;
 }
-.logo-text {
-  color: #303133;
-  font-size: 18px;
+.sidebar-header .user-avatar {
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+.sidebar-header .user-detail {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sidebar-header .user-name {
+  font-size: 14px;
   font-weight: 600;
+  color: #303133;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sidebar-header .user-status {
+  font-size: 11px;
+  color: #67c23a;
+}
+.user-actions {
+  display: flex;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.header-btn.el-button {
+  padding: 2px 4px;
 }
 .sidebar-tabs {
   display: flex;
