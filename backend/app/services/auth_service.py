@@ -9,6 +9,7 @@ from app.core.security import create_access_token
 from app.crud import (
     create_user, authenticate_user, get_user_by_username,
     get_user_by_email, update_user, update_last_login,
+    create_login_session,
 )
 from app.models.user import User
 from app.schemas.user import UserCreate, UserLogin, UserUpdate, UserResponse, TokenResponse
@@ -49,7 +50,7 @@ class AuthService:
                           expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, user=user)
 
     @staticmethod
-    def login(db: Session, data: UserLogin, client_info: Optional[str] = None) -> AuthResult:
+    def login(db: Session, data: UserLogin, client_info: Optional[dict] = None) -> AuthResult:
         user = authenticate_user(db, username=data.username, email=data.email, password=data.password)
         if not user:
             return AuthResult(success=False, message="用户名/邮箱或密码错误", error_code="AUTH_002")
@@ -57,6 +58,15 @@ class AuthService:
             return AuthResult(success=False, message="账号已被禁用", error_code="AUTH_002")
         update_last_login(db, user.id)
         token = create_access_token(data={"sub": str(user.id)})
+        # 创建登录会话（用于在线状态追踪）
+        create_login_session(
+            db,
+            user_id=user.id,
+            username=user.username,
+            nickname=user.nickname,
+            ip=client_info.get("ip", "") if client_info else "",
+            terminal_type=client_info.get("terminal_type", "pc") if client_info else "pc",
+        )
         return AuthResult(success=True, message="登录成功", access_token=token,
                           expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, user=user)
 

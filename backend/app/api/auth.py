@@ -1,7 +1,7 @@
 """
 认证 API 路由
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -22,9 +22,28 @@ def _raise_auth_failure(result) -> None:
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-def register(data: UserCreate, db: Session = Depends(get_db)):
+def register(data: UserCreate, request: Request, db: Session = Depends(get_db)):
     result = AuthService.register(db, data)
     _raise_auth_failure(result)
+    # 创建登录会话（注册成功后直接登录）
+    client_info = {
+        "ip": request.client.host if request.client else "",
+    }
+    xff = request.headers.get("X-Forwarded-For")
+    if xff:
+        client_info["ip"] = xff.split(",")[0].strip()
+    ua = request.headers.get("User-Agent", "").lower()
+    mobile_keywords = ["mobile", "android", "iphone", "ipad", "phone"]
+    client_info["terminal_type"] = "mobile" if any(k in ua for k in mobile_keywords) else "pc"
+    from app.crud.login_session import create_login_session
+    create_login_session(
+        db,
+        user_id=result.user.id,
+        username=result.user.username,
+        nickname=result.user.nickname,
+        ip=client_info["ip"],
+        terminal_type=client_info["terminal_type"],
+    )
     return TokenResponse(
         access_token=result.access_token,
         expires_in=result.expires_in,
@@ -33,8 +52,23 @@ def register(data: UserCreate, db: Session = Depends(get_db)):
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(data: UserLogin, db: Session = Depends(get_db)):
-    result = AuthService.login(db, data)
+def login(data: UserLogin, request: Request, db: Session = Depends(get_db)):
+    # 从请求头中获取客户端IP和终端类型
+    client_info = {}
+    client_info["ip"] = request.client.host if request.client else ""
+    # 从统一前向代理头 X-Forwarded-For 中获取真实IP（如果存在）
+    xff = request.headers.get("X-Forwarded-For")
+    if xff:
+        client_info["ip"] = xff.split(",")[0].strip()
+    # 终端类型检测（mobile / pc），默认 pc
+    ua = request.headers.get("User-Agent", "").lower()
+    mobile_keywords = ["mobile", "android", "iphone", "ipad", "phone"]
+    if any(k in ua for k in mobile_keywords):
+        client_info["terminal_type"] = "mobile"
+    else:
+        client_info["terminal_type"] = "pc"
+
+    result = AuthService.login(db, data, client_info)
     _raise_auth_failure(result)
     return TokenResponse(
         access_token=result.access_token,

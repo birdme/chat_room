@@ -16,6 +16,10 @@ from app.crud.private_chat import (
     get_private_chat, get_private_chat_by_users, create_private_chat,
     is_private_chat_participant, get_user_private_chats, delete_private_chat,
 )
+from app.crud.login_session import (
+    create_login_session, get_active_sessions, get_active_sessions_by_user,
+    deactivate_session, deactivate_user_sessions, update_session_active,
+)
 
 __all__ = [
     "get_user", "get_user_by_username", "get_user_by_email", "get_users", "count_users",
@@ -28,4 +32,6 @@ __all__ = [
     "search_messages", "delete_message", "pin_message", "create_attachment",
     "get_private_chat", "get_private_chat_by_users", "create_private_chat",
     "is_private_chat_participant", "get_user_private_chats", "delete_private_chat",
+    "create_login_session", "get_active_sessions", "get_active_sessions_by_user",
+    "deactivate_session", "deactivate_user_sessions", "update_session_active",
 ]

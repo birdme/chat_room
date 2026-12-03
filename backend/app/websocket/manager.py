@@ -16,8 +16,8 @@ class ConnectionManager:
     """WebSocket 连接管理器 - 管理连接生命周期和房间映射"""
 
     def __init__(self):
-        # user_id -> {ws, room_id, last_pong, username, nickname, client_info}
-        self.active_connections: Dict[int, Dict[str, Any]] = {}
+        # user_id -> list of conn_info dicts (支持同用户多终端)
+        self.active_connections: Dict[int, list[dict]] = {}
         # room_id -> set of user_ids
         self.room_connections: Dict[int, Set[int]] = {}
         # private_chat_id -> set of user_ids (私聊会话在线用户)
@@ -53,6 +53,7 @@ class ConnectionManager:
 
         conn_info = {
             "ws": websocket,
+            "conn_id": id(websocket),  # 连接唯一标识
             "room_id": room_id,
             "private_chat_id": private_chat_id,
             "last_pong": datetime.now(timezone.utc).timestamp(),
@@ -61,7 +62,9 @@ class ConnectionManager:
             "client_info": client_info or {},
             "connected_at": datetime.now(timezone.utc).isoformat(),
         }
-        self.active_connections[user_id] = conn_info
+        if user_id not in self.active_connections:
+            self.active_connections[user_id] = []
+        self.active_connections[user_id].append(conn_info)
 
         if room_id is not None:
             if room_id not in self.room_connections:
@@ -94,9 +97,30 @@ class ConnectionManager:
 
     def disconnect(self, user_id: int, room_id: Optional[int] = None, private_chat_id: Optional[int] = None):
         """断开连接并从注册表中移除"""
-        conn = self.active_connections.pop(user_id, None)
-        if conn is None:
+        conns = self.active_connections.get(user_id, [])
+        if not conns:
             return False
+        
+        # 找匹配的连接（如果有指定 room_id/private_chat_id 则匹配一个匹配的）
+        target_idx = None
+        for i, c in enumerate(conns):
+            if room_id is not None and c.get("room_id") == room_id and private_chat_id is not None and c.get("private_chat_id") == private_chat_id:
+                target_idx = i
+                break
+            if room_id is not None and c.get("room_id") == room_id:
+                target_idx = i
+                break
+        if target_idx is None and len(conns) == 1:
+            target_idx = 0
+        
+        if target_idx is None:
+            return False
+        
+        conn = conns.pop(target_idx)
+        
+        # 如果该用户没有更多连接，从 active_connections 移除
+        if not conns:
+            del self.active_connections[user_id]
 
         # 使用传入的参数，如果未传则使用存储的值
         rid = room_id if room_id is not None else conn.get("room_id")
@@ -129,9 +153,9 @@ class ConnectionManager:
         return was_connected
 
     async def send_personal_message(self, message: dict, user_id: int):
-        """向指定用户发送 JSON 消息"""
-        conn = self.active_connections.get(user_id)
-        if conn:
+        """向指定用户的某一条连接发送 JSON 消息（兼容旧版行为，发给所有连接）"""
+        conns = self.active_connections.get(user_id, [])
+        for conn in conns:
             try:
                 await conn["ws"].send_text(json.dumps(message, ensure_ascii=False))
             except Exception as e:
@@ -211,17 +235,18 @@ class ConnectionManager:
             now = datetime.now(timezone.utc).timestamp()
             timeout_users = []
 
-            for user_id, conn in list(self.active_connections.items()):
-                try:
-                    await conn["ws"].send_text(
-                        json.dumps({"type": "ping"}, ensure_ascii=False)
-                    )
-                except Exception:
-                    timeout_users.append((user_id, conn.get("room_id"), conn.get("private_chat_id")))
-                    continue
-                # 检查 pong 超时
-                if now - conn["last_pong"] > self._pong_timeout:
-                    timeout_users.append((user_id, conn.get("room_id"), conn.get("private_chat_id")))
+            for user_id, conns in list(self.active_connections.items()):
+                for conn in conns:
+                    try:
+                        await conn["ws"].send_text(
+                            json.dumps({"type": "ping"}, ensure_ascii=False)
+                        )
+                    except Exception:
+                        timeout_users.append((user_id, conn.get("room_id"), conn.get("private_chat_id")))
+                        continue
+                    # 检查 pong 超时
+                    if now - conn["last_pong"] > self._pong_timeout:
+                        timeout_users.append((user_id, conn.get("room_id"), conn.get("private_chat_id")))
 
             # 移除超时用户
             for uid, rid, pcid in timeout_users:
@@ -245,9 +270,9 @@ class ConnectionManager:
                 break
 
     def update_pong(self, user_id: int):
-        """更新用户最后 pong 时间"""
-        conn = self.active_connections.get(user_id)
-        if conn:
+        """更新用户所有连接的最后 pong 时间"""
+        conns = self.active_connections.get(user_id, [])
+        for conn in conns:
             conn["last_pong"] = datetime.now(timezone.utc).timestamp()
 
     def is_connected(self, user_id: int) -> bool:
@@ -272,40 +297,50 @@ class ConnectionManager:
 
     def get_user_room(self, user_id: int) -> Optional[int]:
         """获取用户当前所在房间"""
-        conn = self.active_connections.get(user_id)
-        if conn:
-            return conn.get("room_id")
+        conns = self.active_connections.get(user_id, [])
+        if conns:
+            return conns[0].get("room_id")
         return None
 
     def get_user_private_chat(self, user_id: int) -> Optional[int]:
         """获取用户当前所在私聊会话"""
-        conn = self.active_connections.get(user_id)
-        if conn:
-            return conn.get("private_chat_id")
+        conns = self.active_connections.get(user_id, [])
+        if conns:
+            return conns[0].get("private_chat_id")
         return None
 
     def get_user_info(self, user_id: int) -> Optional[dict]:
-        """获取用户连接信息"""
-        conn = self.active_connections.get(user_id)
-        if conn:
-            return {
+        """获取用户所有连接信息（合并为列表）"""
+        conns = self.active_connections.get(user_id, [])
+        result = []
+        for conn in conns:
+            result.append({
                 "user_id": user_id,
+                "conn_id": conn.get("conn_id"),
                 "room_id": conn.get("room_id"),
                 "private_chat_id": conn.get("private_chat_id"),
                 "username": conn.get("username"),
                 "nickname": conn.get("nickname"),
                 "client_info": conn.get("client_info"),
                 "connected_at": conn.get("connected_at"),
-            }
-        return None
+            })
+        return result if result else None
 
     def get_all_online_users(self) -> list[dict]:
-        """获取所有在线用户列表"""
+        """获取所有在线用户列表（按连接粒度返回，同一用户多个连接返回多条）"""
         result = []
-        for user_id in list(self.active_connections.keys()):
-            info = self.get_user_info(user_id)
-            if info:
-                result.append(info)
+        for user_id, conns in list(self.active_connections.items()):
+            for conn in conns:
+                result.append({
+                    "user_id": user_id,
+                    "conn_id": conn.get("conn_id"),
+                    "room_id": conn.get("room_id"),
+                    "private_chat_id": conn.get("private_chat_id"),
+                    "username": conn.get("username"),
+                    "nickname": conn.get("nickname"),
+                    "client_info": conn.get("client_info"),
+                    "connected_at": conn.get("connected_at"),
+                })
         return result
 
     def get_online_count(self) -> int:
@@ -314,11 +349,12 @@ class ConnectionManager:
 
     async def close_all(self):
         """关闭所有连接（用于应用关闭时清理）"""
-        for user_id, conn in list(self.active_connections.items()):
-            try:
-                await conn["ws"].close(code=1001, reason="服务器关闭")
-            except Exception:
-                pass
+        for user_id, conns in list(self.active_connections.items()):
+            for conn in conns:
+                try:
+                    await conn["ws"].close(code=1001, reason="服务器关闭")
+                except Exception:
+                    pass
         self.active_connections.clear()
         self.room_connections.clear()
         self.private_connections.clear()
