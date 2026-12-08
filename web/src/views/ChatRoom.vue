@@ -372,7 +372,7 @@ const sendMessage = async () => {
 // ---- 生命周期 ----
 
 const goBack = () => {
-  router.push("/channels")
+  router.push("/")
 }
 
 const initRoom = async (roomId) => {

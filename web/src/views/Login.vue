@@ -73,7 +73,7 @@ const handleLogin = async () => {
     const res = await userStore.login(form.username, form.password)
     if (res) {
       ElMessage.success('登录成功')
-      router.push('/channels')
+      router.push('/')
     }
   } catch (err) {
     ElMessage.error(err.message || '登录失败')

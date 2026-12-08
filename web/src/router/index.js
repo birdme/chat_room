@@ -18,8 +18,12 @@ const routes = [
     path: '/',
     component: () => import('@/layouts/MainLayout.vue'),
     meta: { requiresAuth: true },
-    redirect: '/channels',
     children: [
+      {
+        path: '',
+        name: 'Welcome',
+        component: () => import('@/views/Welcome.vue')
+      },
       {
         path: 'channels',
         name: 'Channels',
@@ -60,7 +64,7 @@ router.beforeEach((to, from, next) => {
   if (to.meta.requiresAuth && !store.is_logged_in) {
     next({ name: 'Login', query: { redirect: to.fullPath } })
   } else if (to.meta.guest && store.is_logged_in) {
-    next({ path: '/channels' })
+    next({ path: '/' })
   } else {
     next()
   }

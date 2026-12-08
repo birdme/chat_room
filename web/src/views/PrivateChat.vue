@@ -194,7 +194,7 @@ const sendMessage = () => {
 }
 
 const goBack = () => {
-  router.push("/channels")
+  router.push("/")
 }
 
 onMounted(() => {

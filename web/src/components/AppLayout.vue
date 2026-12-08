@@ -136,7 +136,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, computed } from 'vue'
+import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Setting } from '@element-plus/icons-vue'
@@ -225,11 +225,27 @@ onMounted(() => {
   fetchOnlineUsers()
   // 每 15 秒刷新在线用户
   timer = setInterval(fetchOnlineUsers, 15000)
+  // 初始根据路由状态选择 Tab
+  if (route.path.startsWith('/chat')) {
+    activePanel.value = 'rooms'
+  }
 })
 
 onUnmounted(() => {
   if (timer) clearInterval(timer)
 })
+
+// 监听路由变化，自动切换 Tab
+watch(
+  () => route.path,
+  (path) => {
+    if (path.startsWith('/chat/')) {
+      activePanel.value = 'rooms'
+    } else if (path.startsWith('/private/')) {
+      activePanel.value = 'users'
+    }
+  }
+)
 </script>
 
 <style scoped>
