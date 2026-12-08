@@ -2,11 +2,12 @@
 登录会话 CRUD 操作
 """
 from typing import List, Optional
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 from sqlalchemy.orm import Session
 
 from app.models.login_session import LoginSession
+from app.core.config import settings
 
 
 def create_login_session(
@@ -25,6 +26,7 @@ def create_login_session(
         ip=ip,
         terminal_type=terminal_type,
         is_active=True,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES),
     )
     db.add(session)
     db.commit()
@@ -34,6 +36,20 @@ def create_login_session(
 
 def get_active_sessions(db: Session) -> List[LoginSession]:
     """获取所有活跃会话"""
+    now = datetime.now(timezone.utc)
+    # 先更新过期的会话
+    expired = (
+        db.query(LoginSession)
+        .filter(
+            LoginSession.is_active.is_(True),
+            LoginSession.expires_at.isnot(None),
+            LoginSession.expires_at < now,
+        )
+        .all()
+    )
+    for row in expired:
+        row.is_active = False
+    db.commit()
     return (
         db.query(LoginSession)
         .filter(LoginSession.is_active.is_(True))
@@ -82,3 +98,8 @@ def update_session_active(db: Session, session_id: str, is_active: bool = True) 
     row.is_active = is_active
     db.commit()
     return True
+
+
+def get_session_by_session_id(db: Session, session_id: str) -> Optional[LoginSession]:
+    """根据 session_id 获取会话"""
+    return db.query(LoginSession).filter(LoginSession.session_id == session_id).first()

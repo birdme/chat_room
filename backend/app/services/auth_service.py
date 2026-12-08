@@ -57,9 +57,8 @@ class AuthService:
         if not user.is_active:
             return AuthResult(success=False, message="账号已被禁用", error_code="AUTH_002")
         update_last_login(db, user.id)
-        token = create_access_token(data={"sub": str(user.id)})
         # 创建登录会话（用于在线状态追踪）
-        create_login_session(
+        login_session = create_login_session(
             db,
             user_id=user.id,
             username=user.username,
@@ -67,6 +66,10 @@ class AuthService:
             ip=client_info.get("ip", "") if client_info else "",
             terminal_type=client_info.get("terminal_type", "pc") if client_info else "pc",
         )
+        token = create_access_token(data={
+            "sub": str(user.id),
+            "session_id": login_session.session_id,
+        })
         return AuthResult(success=True, message="登录成功", access_token=token,
                           expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, user=user)
 

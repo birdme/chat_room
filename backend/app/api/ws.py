@@ -19,6 +19,7 @@ from app.websocket.manager import manager
 from app.websocket.handlers import handle_message
 from app.crud.room import get_room
 from app.crud.private_chat import get_private_chat
+from app.crud.login_session import update_session_active
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,9 @@ async def _handle_ws_connection(
         await websocket.close(code=4001, reason="Token 中缺少用户信息")
         return
 
+    # 获取 session_id（若 token 中有）
+    session_id = payload.get("session_id")
+
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         await websocket.close(code=4001, reason="用户不存在")
@@ -121,6 +125,13 @@ async def _handle_ws_connection(
             return
 
     # 3. 建立连接
+    # 更新登录会话为活跃（如果有 session_id）
+    if session_id:
+        try:
+            update_session_active(db, session_id, is_active=True)
+        except Exception as e:
+            logger.warning(f"更新会话 {session_id} 活跃状态失败: {e}")
+
     await manager.connect(
         websocket=websocket,
         user_id=user_id,
@@ -160,3 +171,9 @@ async def _handle_ws_connection(
         logger.error(f"WebSocket 错误 (user={user_id}): {e}", exc_info=True)
     finally:
         manager.disconnect(user_id, room_id=room_id, private_chat_id=private_chat_id)
+        # 更新登录会话为失效
+        if session_id:
+            try:
+                update_session_active(db, session_id, is_active=False)
+            except Exception as e:
+                logger.warning(f"更新会话 {session_id} 失效失败: {e}")

@@ -10,7 +10,9 @@ from app.schemas.user import (
 )
 from app.services.auth_service import AuthService
 from app.core.security import get_current_active_user
+from app.core.security import create_access_token
 from app.models.user import User
+from app.core.config import settings
 
 router = APIRouter(prefix="/api/auth", tags=["认证"])
 
@@ -26,9 +28,8 @@ def register(data: UserCreate, request: Request, db: Session = Depends(get_db)):
     result = AuthService.register(db, data)
     _raise_auth_failure(result)
     # 创建登录会话（注册成功后直接登录）
-    client_info = {
-        "ip": request.client.host if request.client else "",
-    }
+    client_info = {}
+    client_info["ip"] = request.client.host if request.client else ""
     xff = request.headers.get("X-Forwarded-For")
     if xff:
         client_info["ip"] = xff.split(",")[0].strip()
@@ -36,7 +37,7 @@ def register(data: UserCreate, request: Request, db: Session = Depends(get_db)):
     mobile_keywords = ["mobile", "android", "iphone", "ipad", "phone"]
     client_info["terminal_type"] = "mobile" if any(k in ua for k in mobile_keywords) else "pc"
     from app.crud.login_session import create_login_session
-    create_login_session(
+    login_session = create_login_session(
         db,
         user_id=result.user.id,
         username=result.user.username,
@@ -44,6 +45,11 @@ def register(data: UserCreate, request: Request, db: Session = Depends(get_db)):
         ip=client_info["ip"],
         terminal_type=client_info["terminal_type"],
     )
+    # 用带 session_id 的 token 覆盖之前不带 session_id 的 token
+    result.access_token = create_access_token(data={
+        "sub": str(result.user.id),
+        "session_id": login_session.session_id,
+    })
     return TokenResponse(
         access_token=result.access_token,
         expires_in=result.expires_in,
