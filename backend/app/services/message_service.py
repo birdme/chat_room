@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.crud import (
     get_room, is_room_member,
-    create_message, get_message, get_room_messages,
+    create_message, get_message, get_room_messages, get_private_messages,
     search_messages, delete_message as crud_delete_message,
     pin_message as crud_pin_message,
     get_private_chat, is_private_chat_participant,
@@ -104,6 +104,18 @@ class MessageService:
         if not is_room_member(db, room_id, user.id):
             raise MessageServiceError("你不是该聊天室成员", "MSG_002")
         messages = get_room_messages(db, room_id, skip=skip, limit=limit)
+        return [MessageService._to_response(m) for m in messages]
+
+    @staticmethod
+    def get_private_messages(db: Session, private_chat_id: int, user: User,
+                             skip: int = 0, limit: int = 100) -> List[MessageResponse]:
+        """获取私聊历史消息"""
+        chat = get_private_chat(db, private_chat_id)
+        if not chat:
+            raise MessageServiceError("私聊会话不存在", "MSG_005")
+        if not is_private_chat_participant(db, private_chat_id, user.id):
+            raise MessageServiceError("你不是该私聊的参与者", "MSG_002")
+        messages = get_private_messages(db, private_chat_id, skip=skip, limit=limit)
         return [MessageService._to_response(m) for m in messages]
 
     @staticmethod

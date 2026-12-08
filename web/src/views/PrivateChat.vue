@@ -9,6 +9,16 @@
         <span>{{ target_user?.nickname || target_user?.username || '未知用户' }}</span>
         <span class="status-dot online" :class="{ offline: !online }">●</span>
       </div>
+      <div class="chat-actions">
+        <el-button
+          type="primary"
+          size="small"
+          :icon="Download"
+          circle
+          @click="exportMessages"
+          title="导出聊天记录"
+        />
+      </div>
     </div>
 
     <div class="messages" ref="messagesRef">
@@ -53,9 +63,10 @@
 import { ref, onMounted, onUnmounted, nextTick, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { ElMessage } from "element-plus"
-import { ArrowLeft } from "@element-plus/icons-vue"
+import { ArrowLeft, Download } from "@element-plus/icons-vue"
 import { useUserStore } from "@/stores/user"
 import request from "@/api/request"
+import { messageApi } from "@/api/message"
 
 const route = useRoute()
 const router = useRouter()
@@ -104,6 +115,14 @@ const initChat = async () => {
       username: res.target_username,
       avatar: res.target_avatar,
     }
+    // 加载历史消息
+    const msgs = await messageApi.listPrivate(private_chat_id.value, { skip: 0, limit: 100 })
+    const me = userStore.current_user
+    messages.value = (msgs || []).slice().reverse().map((m) => ({
+      ...m,
+      is_self: me && (m.sender_id === me.id),
+    }))
+    await scrollToBottom()
     await connectWebSocket(private_chat_id.value)
   } catch (err) {
     ElMessage.error(err.message || '初始化私聊失败')
@@ -193,6 +212,22 @@ const sendMessage = () => {
   }
 }
 
+const exportMessages = async () => {
+  try {
+    const res = await request.get(`/private/${target_user_id.value}/export`, { responseType: 'blob' })
+    const blob = new Blob([res])
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    const filename = `private_${target_user_id.value}_chats.txt`
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch (err) {
+    ElMessage.error(err.message || '导出失败')
+  }
+}
+
 const goBack = () => {
   router.push("/")
 }
@@ -238,6 +273,12 @@ watch(
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: 1;
+}
+.chat-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
 }
 .chat-title .user-avatar {
   width: 32px;

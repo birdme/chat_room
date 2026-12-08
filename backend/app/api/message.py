@@ -38,6 +38,17 @@ def list_messages(room_id: int, skip: int = Query(0, ge=0),
         _raise_message_error(e)
 
 
+@router.get("/private/{private_chat_id}", response_model=List[MessageResponse])
+def list_private_messages(private_chat_id: int, skip: int = Query(0, ge=0),
+                          limit: int = Query(100, ge=1, le=200),
+                          db: Session = Depends(get_db),
+                          current_user: User = Depends(get_current_active_user)):
+    try:
+        return MessageService.get_private_messages(db, private_chat_id, current_user, skip=skip, limit=limit)
+    except MessageServiceError as e:
+        _raise_message_error(e)
+
+
 @router.post("", response_model=MessageResponse, status_code=201)
 def send_message(data: MessageCreate, db: Session = Depends(get_db),
                  current_user: User = Depends(get_current_active_user)):
