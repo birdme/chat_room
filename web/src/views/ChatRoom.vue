@@ -32,7 +32,19 @@
           <span class="msg-user">{{ msg.sender_name }}</span>
           <span class="msg-time">{{ formatTime(msg.created_at) }}</span>
         </div>
-        <div class="msg-content">{{ msg.content }}</div>
+        <div v-if="msg.msg_type === 'file'" class="msg-content file-msg">
+          <a
+            v-if="msg.attachments && msg.attachments.length"
+            :href="`/api/messages/files/${msg.attachments[0].id}/download`"
+            class="file-link"
+            target="_blank"
+            :download="msg.attachments[0].original_name || msg.content"
+          >
+            📎 {{ msg.attachments[0].original_name || msg.content }}
+          </a>
+          <span v-else>📎 {{ msg.content }}</span>
+        </div>
+        <div v-else class="msg-content">{{ msg.content }}</div>
       </div>
     </div>
 
@@ -459,6 +471,19 @@ watch(
 }
 .message-item.self .msg-content {
   background: #d9ecff;
+}
+.msg-content.file-msg {
+  background: #f0f9eb;
+  border: 1px solid #e4e7ed;
+  padding: 8px 12px;
+}
+.file-link {
+  color: #409eff;
+  text-decoration: none;
+  font-size: 14px;
+}
+.file-link:hover {
+  text-decoration: underline;
 }
 .chat-input {
   display: flex;
