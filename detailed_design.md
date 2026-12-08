@@ -217,6 +217,27 @@
 **说明**：
 - 会话创建时自动将两个用户 ID 按大小规范化（小在前），保证唯一约束的一致性
 
+#### 3.2.7 login_sessions - 登录会话表
+| 字段名 | 类型 | 约束 | 说明 |
+|--------|------|------|------|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 会话 ID |
+| session_id | VARCHAR(36) | UNIQUE NOT NULL | 会话唯一标识（UUID） |
+| user_id | INTEGER | NOT NULL, FK = users.id | 用户 ID |
+| username | VARCHAR(50) | NOT NULL | 用户名 |
+| nickname | VARCHAR(50) | DEFAULT '' | 昵称 |
+| ip | VARCHAR(50) | DEFAULT '' | 客户端 IP 地址 |
+| terminal_type | VARCHAR(20) | DEFAULT 'pc' | 终端类型：pc / mobile |
+| is_active | BOOLEAN | DEFAULT TRUE | 是否活跃（退出登录设置为 False） |
+| created_at | DATETIME | DEFAULT CURRENT_TIMESTAMP | 创建时间 |
+| expires_at | DATETIME | 可空 | 过期时间（默认 Token 过期时间，即 30 分钟） |
+
+**说明**：
+- 登录成功后创建会话记录，`is_active` 默认 `True`，`expires_at` 默认 `now + ACCESS_TOKEN_EXPIRE_MINUTES` 分钟
+- 退出登录时 `is_active` 置为 `False`
+- WebSocket 连接断开时，同步根据 `session_id` 将对应会话置为 `False`
+- 查询活跃会话时，`expires_at` 已过期的会话自动视为不活跃
+- 同一用户可以有多个活跃会话（不同终端使用不同 `session_id`），互不影响
+
 ---
 
 ## 4. 消息与文件存储规则（当前实现）
@@ -745,6 +766,8 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 | v2.1 | 2026-11-24 | **恢复 JSONL 文件存储**（核心设计要求）：新增 `chat_record_service.py`、跨平台 `file_lock.py`，消息发送时同步写入 `data/messages/*.json` 文件 |
 | v2.2 | 2026-11-24 | **新增导出接口 + 清理机制**：`GET /api/rooms/{room_id}/export`、`GET /api/private/{target_user_id}/export`；新增 `cleanup_service.py`（每2小时检查、凌晨3点清理、到期提醒、清理通知） |
 | v2.3 | 2026-12-02 | **前端 review 修复（F-01~F-16）**：修复 API 路径不匹配、后端补 `DELETE /api/rooms/{room_id}`、增加 Nginx 生产部署参考、删除废弃文件（chat store/axios），统一 snake_case 字段命名、聊天历史分页与无限滚动、样式合并、vite ESM 兼容 |
+| v2.4 | 2026-12-03 | **多终端登录 + 私聊功能**：新增 `login_sessions` 表、`GET /api/sessions/active`、WebSocket 多连接、`GET /api/private/{id}` 私聊会话、`PrivateChat.vue` 私聊页面 |
+| v2.5 | 2026-12-08 | **会话生命周期管理**：`expires_at` 过期判断、JWT 携带 `session_id`、WS 连接关联会话状态同步、退出登录失效会话 |
 
 ## 12. 界面设计与交互说明
 
@@ -1360,6 +1383,31 @@ start D:\chat_room\demo\index.html
 - 每条连接需记录 `client_info.ip` 和 `terminal_type`（PC/手机）
 - 同一用户的多条连接均可接收消息，广播时向该用户的所有在线会话推送
 
+**会话生命周期管理（`is_active` / `expires_at` 更新逻辑）：**
+
+> 以下为当前实现（2026-12-08）的会话生命周期管理规则。
+
+| 事件 | 操作 | 说明 |
+|------|------|------|
+| 登录成功 | 创建 `login_sessions` 记录 | `is_active = True`，`expires_at = now + 30min`（与 Token 过期时间一致） |
+| 注册成功 | 创建 `login_sessions` 记录（注册即登录） | 同上 |
+| WebSocket 建立连接 | 从 JWT token 中获取 `session_id`，更新对应会话 `is_active = True` | 保证 WS 活跃时会话在线 |
+| WebSocket 断开 | 根据 `session_id` 将对应会话 `is_active = False` | 浏览器关闭/断网/正常退出都生效 |
+| 主动退出登录 | 将该用户所有活跃会话 `is_active = False`，并关闭 WebSocket 连接 | 调用 `POST /api/sessions/logout` |
+| 查询活跃会话（`GET /api/sessions/active`） | 先检查 `expires_at`，已过期则自动置为 `False` | 防止 Token 过期但 WS 连接仍活跃的异常状态 |
+
+**JWT Token 与 Session 的关联：**
+```json
+// login_sessions.session_id 会写入 JWT payload 中
+// JWT payload:
+{ "sub": "22", "session_id": "f1f99028-...", "exp": 1796283941000 }
+```
+
+通过 `session_id` 将 HTTP 会话和 WebSocket 连接关联，使：
+- 退出登录能精确失效对应会话
+- WS 断开能精确更新对应会话状态
+- 会话列表能准确反映每个终端的实时在线状态
+
 ---
 
 ## 13. 前端功能增强
@@ -1957,14 +2005,16 @@ backend/app/
 │   ├── user.py          # 用户 CRUD（含 keyword 搜索等）
 │   ├── room.py          # 聊天室 CRUD（含 count_rooms、批量成员数）
 │   ├── message.py       # 消息 CRUD（含 create_message 支持 private_chat_id）
-│   └── private_chat.py  # 私聊 CRUD（含 UniqueConstraint、幂等创建）
+│   ├── private_chat.py  # 私聊 CRUD（含 UniqueConstraint、幂等创建）
+│   └── login_session.py # 登录会话 CRUD（创建/查询/失效）
 ├── models/
 │   ├── __init__.py
 │   ├── user.py          # User（角色/活跃/最后登录）
 │   ├── room.py          # Room + room_members 关联表
 │   ├── message.py       # Message（聊天室+私聊统一存放）
 │   ├── attachment.py    # Attachment（文件附件元数据）
-│   └── private_chat.py  # PrivateChat（含 UniqueConstraint）
+│   ├── private_chat.py  # PrivateChat（含 UniqueConstraint）
+│   └── login_session.py # LoginSession（会话记录，含 IP/终端类型/过期时间）
 ├── schemas/
 │   ├── __init__.py
 │   ├── common.py        # PageResponse 通用分页
@@ -1999,9 +2049,11 @@ backend/app/
 | 路由前缀 | 文件 | 接口列表 |
 |---------|------|---------|
 | `/api/auth` | `api/auth.py` | POST `/register`, POST `/login`, GET `/me`, PUT `/me` |
-| `/api/rooms` | `api/room.py` | GET 列表, POST 创建, GET `/{id}`, PUT `/{id}`, DELETE `/{id}`, POST `/{id}/join`, POST `/{id}/leave`, GET `/{id}/members` |
+| `/api/rooms` | `api/room.py` | GET 列表, POST 创建, GET `/{id}`, PUT `/{id}`, DELETE `/{id}`, POST `/{id}/join`, POST `/{id}/leave`, GET `/{id}/members`, GET `/{id}/export` |
 | `/api/messages` | `api/message.py` | GET `/room/{room_id}`, POST ``（发送）, GET `/search`, DELETE `/{id}`, POST `/{id}/pin`, POST `/upload`, GET `/files/{attachment_id}/info`, GET `/files/{attachment_id}/download` |
 | `/api/admin` | `api/admin.py` | GET `/users`, PUT `/users/{user_id}/status`, GET `/rooms`, PUT `/rooms/{room_id}/status` |
+| `/api/private` | `api/private.py` | GET `/{target_user_id}`, GET `/{target_user_id}/export` |
+| `/api/sessions` | `api/sessions.py` | GET `/active`, POST `/logout` |
 | `/api/health` | `app/__init__.py` | GET ``（健康检查） |
 | `/ws` | `api/ws.py` | WS `/room/{room_id}`, WS `/private/{private_chat_id}`, WS `/{room_id}`（兼容旧版） |
 | `/static` | `app/__init__.py` | 静态文件挂载（UPLOAD_DIR） |
@@ -2048,8 +2100,9 @@ backend/app/
 | Message | `messages` | 复合索引 (room_id, created_at) | 聊天室+私聊统一存放 |
 | Attachment | `attachments` | message_id FK | 文件附件元数据 |
 | PrivateChat | `private_chats` | UNIQUE(user1_id, user2_id) | 私聊会话 |
+| LoginSession | `login_sessions` | session_id 唯一 | 登录会话记录（含 IP/终端类型/过期时间） |
 
-> 未实现但可能需要的模型：login_sessions、room_applications、user_blocks、message_read_status
+> 未实现但可能需要的模型：room_applications、user_blocks、message_read_status
 > （原设计中的部分表，在当前实现中通过简化方式处理）
 
 ### 17.7 当前已完成的代码评审修复项
