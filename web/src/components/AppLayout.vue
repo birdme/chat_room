@@ -211,7 +211,7 @@ const handleLogout = async () => {
       cancelButtonText: '取消',
       type: 'warning'
     })
-    userStore.logout()
+    await userStore.logout()
     ElMessage.success('已退出')
     router.push('/login')
   } catch {

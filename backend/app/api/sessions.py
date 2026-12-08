@@ -9,6 +9,7 @@ from app.database import get_db
 from app.core.security import get_current_active_user
 from app.models.user import User
 from app.crud.login_session import get_active_sessions, deactivate_user_sessions
+from app.websocket.manager import manager
 
 router = APIRouter(prefix="/api/sessions", tags=["会话"])
 
@@ -47,4 +48,19 @@ def logout(
 ):
     """退出登录，使当前用户的活跃会话失效"""
     deactivate_user_sessions(db, current_user.id)
+    # 同时断开该用户的所有 WebSocket 连接
+    # 异步关闭，避免阻塞 HTTP 响应
+    import asyncio
+    async def _close_user_connections():
+        conns = manager.active_connections.get(current_user.id, [])
+        for conn in conns:
+            try:
+                await conn["ws"].close(code=1001, reason="用户已退出登录")
+            except Exception:
+                pass
+        manager.active_connections.pop(current_user.id, None)
+    try:
+        asyncio.create_task(_close_user_connections())
+    except Exception:
+        pass
     return {"message": "已退出登录"}

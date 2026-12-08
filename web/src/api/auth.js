@@ -6,5 +6,8 @@ export const authApi = {
   },
   register(params) {
     return request.post('/auth/register', params)
+  },
+  logout() {
+    return request.post('/sessions/logout')
   }
 }

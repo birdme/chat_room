@@ -28,7 +28,13 @@ export const useUserStore = defineStore('user', () => {
     return true
   }
 
-  function logout() {
+  async function logout() {
+    // 调用后端接口使会话失效
+    try {
+      await authApi.logout()
+    } catch {
+      // 即使接口失败也继续本地登出
+    }
     token.value = ''
     current_user.value = null
     localStorage.removeItem('token')
