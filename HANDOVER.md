@@ -9,7 +9,7 @@
 | 数据库 | SQLite（`backend/data/chat.db`） |
 | 后端启动 | `cd backend; python -m uvicorn app:create_app --factory --host 127.0.0.1 --port 8000` |
 | 前端启动 | `cd web; npm run dev`（默认 5173） |
-| 最后更新 | 2026-12-02 |
+| 最后更新 | 2026-12-03 |
 
 ## 当前已完成的功能
 
@@ -25,11 +25,12 @@ backend/
 │   │   ├── room.py           # 聊天室 API（列表/创建/详情/更新/删除/加入/退出/成员/导出）
 │   │   ├── message.py        # 消息 API（发送/列表/搜索/删除/置顶/上传/下载）
 │   │   ├── admin.py          # 管理 API（用户/聊天室管理）
-│   │   ├── private.py        # 私聊 API（导出）
+│   │   ├── private.py        # 私聊 API（创建/获取会话、导出）
+│   │   ├── sessions.py       # 会话 API（活跃会话列表）
 │   │   └── ws.py             # WebSocket 路由（认证 + 连接管理）
 │   ├── core/                 # 安全/配置/中间件
 │   ├── crud/                 # 数据访问层
-│   ├── models/               # ORM 模型（user/room/message/attachment/private_chat）
+│   ├── models/               # ORM 模型（user/room/message/attachment/private_chat/login_session）
 │   ├── schemas/              # Pydantic 模型
 │   ├── services/             # 业务逻辑层
 │   ├── websocket/            # WebSocket 连接管理器/处理器/心跳
@@ -44,12 +45,11 @@ backend/
 | `/api/rooms` | `api/room.py` | GET 列表, POST 创建, GET `/{id}`, PUT `/{id}`, DELETE `/{id}`, POST `/{id}/join`, POST `/{id}/leave`, GET `/{id}/members`, GET `/{id}/export` |
 | `/api/messages` | `api/message.py` | GET `/room/{room_id}`, POST 发送, GET `/search`, DELETE `/{id}`, POST `/{id}/pin`, POST `/upload`, GET `/files/{id}/info`, GET `/files/{id}/download` |
 | `/api/admin` | `api/admin.py` | GET `/users`, PUT `/users/{id}/status`, GET `/rooms`, PUT `/rooms/{id}/status` |
-| `/api/private` | `api/private.py` | GET `/{target_user_id}/export` |
+| `/api/private` | `api/private.py` | GET `/{target_user_id}`（创建/获取私聊会话）, GET `/{target_user_id}/export`（导出） |
+| `/api/sessions` | `api/sessions.py` | GET `/active`（活跃会话列表）, POST `/logout`（退出登录） |
 | `/ws` | `api/ws.py` | WS `/room/{room_id}`, WS `/private/{private_chat_id}`, WS `/{room_id}`（兼容旧版） |
 | `/api/health` | `app/__init__.py` | GET 健康检查 |
-| `/static` | `app/__init__.py` | 静态文件挂载（UPLOAD_DIR） |
-
-### 前端（`web/`）
+| `/static` | `app/__init__.py` | 静态文件挂载（UPLOAD_DIR） |### 前端（`web/`）
 
 ```
 web/
@@ -60,7 +60,7 @@ web/
 │   ├── router/               # Vue Router 路由
 │   ├── stores/               # Pinia（user store）
 │   ├── styles/               # 全局样式（app.css）
-│   ├── views/                # 页面（Login/Register/Channels/ChatRoom/Settings）
+│   ├── views/                # 页面（Login/Register/Channels/ChatRoom/PrivateChat/Settings）
 │   └── main.js               # 入口
 ```
 
@@ -83,39 +83,47 @@ web/
 | F-13 | `sender_nickname` 冗余 | ✅ 已修复（移除） |
 | F-14 | `chat.js` 死代码 | ✅ 已修复（已删除） |
 | F-15 | `utils/axios.js` 重复封装 | ✅ 已修复（已删除） |
-| F-16 | `__dirname` 在 ESM 不可用 | ✅ 已修复（vite.config.js 用 fileURLToPath） |
+| F-16 | `__dirname` 在 ESM 不可用 | ✅ 已修复（vite.config.js 用 fileURLToPath） |## 2026-12-03 新增已完成
 
-## 当前未完成/待办事项
+### ✅ 多终端登录支持
+- ✅ 新增 `login_sessions` 表（含 IP、终端类型 pc/mobile、过期时间）
+- ✅ 实现 `GET /api/sessions/active` 返回在线会话列表（按终端粒度）
+- ✅ 修改 `websocket/manager.py` 支持同用户多终端连接
+- ✅ 登录/注册时自动创建登录会话
+- ✅ 前端侧边栏"用户列表"可显示在线用户（含 `[PC IP]`/`[手机 IP]`）
+
+### ✅ 私聊功能
+- ✅ 后端新增 `GET /api/private/{target_user_id}` 创建/获取私聊会话
+- ✅ 前端新增 `PrivateChat.vue` 私聊页面
+- ✅ 路由新增 `/private/:userId`
+- ✅ 点击侧边栏在线用户进入私聊页面
+- ✅ 基于 WebSocket `/ws/private/{private_chat_id}` 实现消息实时收发
+
+### ✅ 侧边栏改造（参照 demo）
+- ✅ 侧边栏顶部显示用户头像/昵称/在线状态/退出登录/系统设置
+- ✅ 侧边栏 Tab 切换（用户列表/聊天室）
+- ✅ 聊天室页面添加导出/成员/文件上传按钮
+
+### ✅ 其他后端改进
+- ✅ `api/sessions.py` 新增（活跃会话列表/退出登录）
+- ✅ `models/login_session.py` 新增（LoginSession 模型）
+- ✅ `crud/login_session.py` 新增（登录会话 CRUD）## 当前未完成/待办事项
 
 ### 🔴 后端待实现
 
-1. **多终端登录支持**（支持 PC + 手机同时在线）
-   - 需要新增 `login_sessions` 表（含 IP、终端类型、过期时间）
-   - 需要实现 `GET /api/sessions/active` 接口返回在线会话列表
-   - 需要修改 `websocket/manager.py` 支持同用户多连接
-   - 详细设计见 `detailed_design.md` 12.13.3 章节
-   - 前端 `AppLayout.vue` 已在等待该接口，接口未实现时静默失败
-
-2. **私聊功能**（demo 中有私聊窗口，但未实现）
-   - 前端 `AppLayout.vue` 侧的"用户列表"已预留点击入口
-   - 仅后端有 `/api/private/{target_user_id}/export` 导出接口
-   - WebSocket `/ws/private/{private_chat_id}` 已有后端支持
-
-3. **文件消息展示**（demo 中有 📎 按钮）
+1. **文件消息展示**（demo 中有 📎 按钮）
    - 前端 `ChatRoom.vue` 已加了文件上传按钮，但上传后消息列表未显示
    - 需要支持在消息列表中显示文件消息
 
-4. **欢迎页**（demo 中有欢迎页）
+2. **欢迎页**（demo 中有欢迎页）
    - 当前 `/` 重定向到 `/channels`，需改为欢迎页
 
 ### 🟡 前端待完善
 
 1. **欢迎页** — demo 中有欢迎页，当前直接展示频道列表
-2. **侧边栏"用户列表"** — 依赖后端 `GET /api/sessions/active` 接口
-3. **私聊窗口** — 点击用户列表中的用户未进入私聊（只提示"待实现"）
-4. **文件消息显示** — 文件上传后只在数据库记录，不在消息列表显示
-5. **消息列表分页** — 已实现无限滚动加载更多，但是否有全量记录确认
-6. **WebSocket 多终端支持** — 需要修改后端以支持多终端
+2. **私聊历史消息** — 私聊页面目前通过 WebSocket 接收新消息，但历史消息未加载
+3. **文件消息显示** — 文件上传后只在数据库记录，不在消息列表显示
+4. **私聊导出** — 私聊页面未接入 `GET /api/private/{id}/export` 按钮
 
 ## 启动方式
 
@@ -136,6 +144,7 @@ npm run dev
 - 登录 → 注册 → 进入聊天室 → 发消息 → 发送文件 → 导出聊天记录 → 成员列表 → 删除聊天室
 - 多终端登录：PC + 手机同时登录同一账号，不互相踢出
 - 在线会话列表：显示不同终端 IP
+- 点击在线用户 → 进入私聊 → 发送私聊消息
 
 ## 项目规则
 
@@ -145,4 +154,4 @@ npm run dev
 - 不维护 CHANGELOG.md，只更新 `project_status.md`
 
 ---
-*交接文档更新时间：2026-12-02*
+*交接文档更新时间：2026-12-03*
