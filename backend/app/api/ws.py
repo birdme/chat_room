@@ -170,7 +170,13 @@ async def _handle_ws_connection(
     except Exception as e:
         logger.error(f"WebSocket 错误 (user={user_id}): {e}", exc_info=True)
     finally:
-        manager.disconnect(user_id, room_id=room_id, private_chat_id=private_chat_id)
+        # conn_id 用于精确匹配当前 WS 连接
+        manager.disconnect(
+            user_id,
+            room_id=room_id,
+            private_chat_id=private_chat_id,
+            conn_id=id(websocket),
+        )
         # 更新登录会话为失效
         if session_id:
             try:

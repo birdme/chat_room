@@ -95,21 +95,32 @@ class ConnectionManager:
             f"当前在线: {self.get_room_connections(room_id or 0)}"
         )
 
-    def disconnect(self, user_id: int, room_id: Optional[int] = None, private_chat_id: Optional[int] = None):
+    def disconnect(self, user_id: int, room_id: Optional[int] = None,
+                   private_chat_id: Optional[int] = None,
+                   conn_id: Optional[int] = None):
         """断开连接并从注册表中移除"""
         conns = self.active_connections.get(user_id, [])
         if not conns:
             return False
         
-        # 找匹配的连接（如果有指定 room_id/private_chat_id 则匹配一个匹配的）
+        # 找匹配的连接（优先用 conn_id 精确匹配）
         target_idx = None
         for i, c in enumerate(conns):
-            if room_id is not None and c.get("room_id") == room_id and private_chat_id is not None and c.get("private_chat_id") == private_chat_id:
+            if conn_id is not None and c.get("conn_id") == conn_id:
                 target_idx = i
                 break
-            if room_id is not None and c.get("room_id") == room_id:
-                target_idx = i
-                break
+        # 如果没有指定 conn_id，再尝试按 room_id/private_chat_id 匹配
+        if target_idx is None:
+            for i, c in enumerate(conns):
+                if room_id is not None and c.get("room_id") == room_id and private_chat_id is not None and c.get("private_chat_id") == private_chat_id:
+                    target_idx = i
+                    break
+            if target_idx is None:
+                for i, c in enumerate(conns):
+                    if room_id is not None and c.get("room_id") == room_id:
+                        target_idx = i
+                        break
+        # 如果还是找不到且只有一条连接，直接使用最后一条
         if target_idx is None and len(conns) == 1:
             target_idx = 0
         
@@ -233,41 +244,59 @@ class ConnectionManager:
         while self.active_connections:
             await asyncio.sleep(self._heartbeat_interval)
             now = datetime.now(timezone.utc).timestamp()
-            timeout_users = []
+            timeout_conns = []  # 存储 (user_id, conn_id)
 
+            # 遍历时使用 copy 避免迭代期修改
             for user_id, conns in list(self.active_connections.items()):
-                for conn in conns:
+                for conn in list(conns):
                     try:
                         await conn["ws"].send_text(
                             json.dumps({"type": "ping"}, ensure_ascii=False)
                         )
                     except Exception:
-                        timeout_users.append((user_id, conn.get("room_id"), conn.get("private_chat_id")))
+                        timeout_conns.append((user_id, conn.get("conn_id")))
                         continue
                     # 检查 pong 超时
                     if now - conn["last_pong"] > self._pong_timeout:
-                        timeout_users.append((user_id, conn.get("room_id"), conn.get("private_chat_id")))
+                        timeout_conns.append((user_id, conn.get("conn_id")))
 
-            # 移除超时用户
-            for uid, rid, pcid in timeout_users:
+            # 逐个移除超时连接
+            for uid, conn_id in timeout_conns:
                 logger.warning(f"用户 {uid} 心跳超时，断开连接")
-                try:
-                    conn = self.active_connections.get(uid)
-                    if conn:
+                conns = self.active_connections.get(uid, [])
+                # 找到匹配 conn_id 的连接
+                target_idx = None
+                for i, c in enumerate(conns):
+                    if c.get("conn_id") == conn_id:
+                        target_idx = i
+                        break
+                if target_idx is not None:
+                    conn = conns.pop(target_idx)
+                    rid = conn.get("room_id")
+                    pcid = conn.get("private_chat_id")
+                    try:
                         await conn["ws"].close(code=1001, reason="心跳超时")
-                except Exception:
-                    pass
-                was_connected = rid is not None
-                self.disconnect(uid, rid, pcid)
-                if rid is not None:
-                    await self._broadcast_online_count(rid)
-                    await self.broadcast_system_message(
-                        f"用户 {uid} 已离线（心跳超时）",
-                        room_id=rid,
-                    )
-            else:
-                # 没有活跃连接时停止心跳循环
-                break
+                    except Exception:
+                        pass
+                    # 从房间/私聊 mapping 中移除
+                    if rid is not None and rid in self.room_connections:
+                        self.room_connections[rid].discard(uid)
+                        if not self.room_connections[rid]:
+                            del self.room_connections[rid]
+                    if pcid is not None and pcid in self.private_connections:
+                        self.private_connections[pcid].discard(uid)
+                        if not self.private_connections[pcid]:
+                            del self.private_connections[pcid]
+                    # 如果该用户没有更多连接，从 active_connections 移除
+                    if not conns:
+                        del self.active_connections[uid]
+                    # 广播更新
+                    if rid is not None:
+                        await self._broadcast_online_count(rid)
+                        await self.broadcast_system_message(
+                            f"用户 {uid} 已离线（心跳超时）",
+                            room_id=rid,
+                        )
 
     def update_pong(self, user_id: int):
         """更新用户所有连接的最后 pong 时间"""
