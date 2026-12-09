@@ -32,32 +32,12 @@ class AuthService:
     """认证服务"""
 
     @staticmethod
-    def register(db: Session, data: UserCreate) -> AuthResult:
-        existing = get_user_by_username(db, data.username)
-        if existing:
-            return AuthResult(success=False, message="用户名已存在", error_code="AUTH_001")
-        if data.email:
-            if get_user_by_email(db, data.email):
-                return AuthResult(success=False, message="邮箱已被注册", error_code="AUTH_001")
-        try:
-            user = create_user(db, username=data.username, password=data.password,
-                               nickname=data.nickname, email=data.email or "",
-                               avatar=data.avatar or "")
-        except Exception as e:
-            return AuthResult(success=False, message=f"注册失败: {str(e)}", error_code="AUTH_001")
-        token = create_access_token(data={"sub": str(user.id)})
-        return AuthResult(success=True, message="注册成功", access_token=token,
-                          expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, user=user)
-
-    @staticmethod
-    def login(db: Session, data: UserLogin, client_info: Optional[dict] = None) -> AuthResult:
-        user = authenticate_user(db, username=data.username, email=data.email, password=data.password)
-        if not user:
-            return AuthResult(success=False, message="用户名/邮箱或密码错误", error_code="AUTH_002")
-        if not user.is_active:
-            return AuthResult(success=False, message="账号已被禁用", error_code="AUTH_002")
-        update_last_login(db, user.id)
-        # 创建登录会话（用于在线状态追踪）
+    def _create_session_and_token(
+        db: Session,
+        user: User,
+        client_info: Optional[dict] = None,
+    ) -> tuple:
+        """创建登录会话并生成携带 session_id 的 token"""
         login_session = create_login_session(
             db,
             user_id=user.id,
@@ -70,8 +50,38 @@ class AuthService:
             "sub": str(user.id),
             "session_id": login_session.session_id,
         })
+        return token, settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+
+    @staticmethod
+    def register(db: Session, data: UserCreate,
+                 client_info: Optional[dict] = None) -> AuthResult:
+        existing = get_user_by_username(db, data.username)
+        if existing:
+            return AuthResult(success=False, message="用户名已存在", error_code="AUTH_001")
+        if data.email:
+            if get_user_by_email(db, data.email):
+                return AuthResult(success=False, message="邮箱已被注册", error_code="AUTH_001")
+        try:
+            user = create_user(db, username=data.username, password=data.password,
+                               nickname=data.nickname, email=data.email or "",
+                               avatar=data.avatar or "")
+        except Exception as e:
+            return AuthResult(success=False, message=f"注册失败: {str(e)}", error_code="AUTH_001")
+        token, expires_in = AuthService._create_session_and_token(db, user, client_info)
+        return AuthResult(success=True, message="注册成功", access_token=token,
+                          expires_in=expires_in, user=user)
+
+    @staticmethod
+    def login(db: Session, data: UserLogin, client_info: Optional[dict] = None) -> AuthResult:
+        user = authenticate_user(db, username=data.username, email=data.email, password=data.password)
+        if not user:
+            return AuthResult(success=False, message="用户名/邮箱或密码错误", error_code="AUTH_002")
+        if not user.is_active:
+            return AuthResult(success=False, message="账号已被禁用", error_code="AUTH_002")
+        update_last_login(db, user.id)
+        token, expires_in = AuthService._create_session_and_token(db, user, client_info)
         return AuthResult(success=True, message="登录成功", access_token=token,
-                          expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, user=user)
+                          expires_in=expires_in, user=user)
 
     @staticmethod
     def refresh_token(user: User) -> AuthResult:
