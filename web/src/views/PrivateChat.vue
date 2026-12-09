@@ -44,6 +44,13 @@
     </div>
 
     <div class="chat-input">
+      <el-button :icon="Paperclip" circle size="small" @click="file_input_ref?.click()" title="发送文件" />
+      <input
+        ref="file_input_ref"
+        type="file"
+        style="display: none"
+        @change="handleFileUpload"
+      />
       <el-input
         v-model="inputText"
         type="textarea"
@@ -63,7 +70,7 @@
 import { ref, onMounted, onUnmounted, nextTick, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { ElMessage } from "element-plus"
-import { ArrowLeft, Download } from "@element-plus/icons-vue"
+import { ArrowLeft, Download, Paperclip } from "@element-plus/icons-vue"
 import { useUserStore } from "@/stores/user"
 import request from "@/api/request"
 import { messageApi } from "@/api/message"
@@ -79,6 +86,7 @@ const messages = ref([])
 const inputText = ref("")
 const messagesRef = ref(null)
 const online = ref(true)
+const file_input_ref = ref(null)
 
 let ws = null
 let isUnmounted = false
@@ -225,6 +233,27 @@ const exportMessages = async () => {
     URL.revokeObjectURL(url)
   } catch (err) {
     ElMessage.error(err.message || '导出失败')
+  }
+}
+
+const handleFileUpload = async (e) => {
+  const file = e.target.files?.[0]
+  if (!file) return
+  
+  const formData = new FormData()
+  formData.append('file', file)
+  if (private_chat_id.value) {
+    formData.append('private_chat_id', private_chat_id.value)
+  }
+  
+  try {
+    await request.post('/messages/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+    ElMessage.success('文件上传成功')
+    e.target.value = ''
+  } catch (err) {
+    ElMessage.error(err.message || '上传失败')
   }
 }
 

@@ -38,12 +38,28 @@ class FileService:
         room_id: int,
         msg_type: str,
         sender: User,
+        private_chat_id: Optional[int] = None,
     ) -> AttachmentResponse:
-        room = get_room(db, room_id)
-        if not room or not room.is_active:
-            raise FileServiceError("聊天室不存在或已关闭", "FILE_001")
-        if not is_room_member(db, room_id, sender.id):
-            raise FileServiceError("你不是该聊天室成员", "FILE_002")
+        private_chat_user1_id = None
+        private_chat_user2_id = None
+
+        if room_id:
+            room = get_room(db, room_id)
+            if not room or not room.is_active:
+                raise FileServiceError("聊天室不存在或已关闭", "FILE_001")
+            if not is_room_member(db, room_id, sender.id):
+                raise FileServiceError("你不是该聊天室成员", "FILE_002")
+        elif private_chat_id:
+            from app.crud.private_chat import get_private_chat, is_private_chat_participant
+            chat = get_private_chat(db, private_chat_id)
+            if not chat:
+                raise FileServiceError("私聊会话不存在", "FILE_001")
+            if not is_private_chat_participant(db, private_chat_id, sender.id):
+                raise FileServiceError("你不是该私聊的参与者", "FILE_002")
+            private_chat_user1_id = chat.user1_id
+            private_chat_user2_id = chat.user2_id
+        else:
+            raise FileServiceError("必须指定聊天室或私聊会话", "FILE_001")
 
         ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
         if ext not in settings.ALLOWED_EXTENSIONS:
@@ -65,7 +81,8 @@ class FileService:
         # 生成唯一文件名
         unique_name = f"{uuid.uuid4().hex}.{ext}"
         date_prefix = datetime.now().strftime("%Y/%m%d")
-        relative_dir = os.path.join(settings.UPLOAD_DIR, "files", str(room_id), date_prefix)
+        scope_dir = room_id if room_id else f"private_{private_chat_id}"
+        relative_dir = os.path.join(settings.UPLOAD_DIR, "files", str(scope_dir), date_prefix)
         os.makedirs(relative_dir, exist_ok=True)
         save_path = os.path.join(relative_dir, unique_name)
 
@@ -79,8 +96,9 @@ class FileService:
         mime_type = mime_type or "application/octet-stream"
 
         # 创建消息记录
-        relative_path = os.path.join("files", str(room_id), date_prefix, unique_name)
-        msg = create_message(db, room_id=room_id, sender_id=sender.id,
+        relative_path = os.path.join("files", str(scope_dir), date_prefix, unique_name)
+        msg = create_message(db, room_id=room_id, private_chat_id=private_chat_id,
+                             sender_id=sender.id,
                              msg_type=msg_type, content=filename)
 
         # 创建附件记录
@@ -92,21 +110,60 @@ class FileService:
 
         # 核心设计要求：同步写入 JSONL 聊天记录文件
         sender_name = sender.nickname or sender.username
-        ChatRecordService.append_room_message(
-            message_id=msg.id,
-            sender_id=sender.id,
-            sender_name=sender_name,
-            content=filename,
-            msg_type=msg_type,
-            room_id=room_id,
-            attachments=[{
-                "filename": att.filename,
-                "original_name": att.original_name,
-                "file_path": att.file_path,
-                "file_size": att.file_size,
-                "mime_type": att.mime_type,
-            }],
-        )
+        attachment_data = [{
+            "filename": att.filename,
+            "original_name": att.original_name,
+            "file_path": att.file_path,
+            "file_size": att.file_size,
+            "mime_type": att.mime_type,
+        }]
+
+        if room_id:
+            ChatRecordService.append_room_message(
+                message_id=msg.id,
+                sender_id=sender.id,
+                sender_name=sender_name,
+                content=filename,
+                msg_type=msg_type,
+                room_id=room_id,
+                attachments=attachment_data,
+            )
+        elif private_chat_id and private_chat_user1_id and private_chat_user2_id:
+            ChatRecordService.append_private_message(
+                message_id=msg.id,
+                sender_id=sender.id,
+                sender_name=sender_name,
+                content=filename,
+                msg_type=msg_type,
+                chat_user1_id=private_chat_user1_id,
+                chat_user2_id=private_chat_user2_id,
+                private_chat_id=private_chat_id,
+                attachments=attachment_data,
+            )
+
+        # 通过 WebSocket 广播消息
+        from app.websocket.manager import manager
+        from app.schemas.message import MessageResponse, AttachmentResponse as AttSchema
+        from app.models.user import User as UserModel
+        import json as json_module
+        
+        resp = MessageResponse.model_validate(msg)
+        resp.sender_name = sender_name
+        resp.attachments = [AttSchema.model_validate(att)]
+        
+        message_data = resp.model_dump()
+        if room_id:
+            message_data["room_id"] = room_id
+            await manager.broadcast_to_room(
+                {"type": "new_message", "message": message_data},
+                room_id,
+            )
+        elif private_chat_id:
+            message_data["private_chat_id"] = private_chat_id
+            await manager.broadcast_to_private_chat(
+                {"type": "new_message", "message": message_data},
+                private_chat_id,
+            )
 
         return AttachmentResponse.model_validate(att)
 

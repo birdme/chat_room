@@ -3,6 +3,7 @@
 """
 import os
 from typing import List
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -96,13 +97,16 @@ def pin_message_api(message_id: int, db: Session = Depends(get_db),
 
 
 @router.post("/upload", response_model=dict)
-async def upload_file(file: UploadFile = File(...), room_id: int = Form(...),
+async def upload_file(file: UploadFile = File(...),
+                      room_id: Optional[int] = Form(default=None),
+                      private_chat_id: Optional[int] = Form(default=None),
                       db: Session = Depends(get_db),
                       current_user: User = Depends(get_current_active_user)):
     filename = file.filename or "unnamed"
     try:
         att = await FileService.upload_file(
             db, file.file, filename, room_id, "file", current_user,
+            private_chat_id=private_chat_id,
         )
     except FileServiceError as e:
         _raise_message_error(e)
