@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     # 开发默认值仅用于本地调试，部署时务必设置强随机值
     SECRET_KEY: str = "dev-secret-key-do-not-use-in-production"
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 240  # 4 小时
 
     # CORS — 可用环境变量 ALLOWED_ORIGINS（JSON 数组字符串）覆盖
     ALLOWED_ORIGINS: List[str] = ["http://localhost:5173", "http://localhost:8080"]

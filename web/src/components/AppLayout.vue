@@ -1,6 +1,16 @@
 <template>
   <el-container class="app-layout">
-    <el-aside :width="'240px'" class="app-sidebar">
+    <div v-if="!sidebarHidden && isMobile" class="sidebar-backdrop show" @click="toggleSidebar"></div>
+    <el-aside :width="'240px'" class="app-sidebar" :class="{ hidden: sidebarHidden }">
+      <el-button
+        type="text"
+        size="small"
+        class="sidebar-toggle"
+        @click="toggleSidebar"
+        circle
+      >
+        ☰
+      </el-button>
       <div class="sidebar-header">
         <div class="user-avatar" :style="{ background: avatarColor(userStore.current_user?.id || 0) }">
           {{ (userStore.current_user?.nickname || userStore.current_user?.username || '?')[0] }}
@@ -114,6 +124,9 @@
     </el-aside>
 
     <el-container class="app-main">
+      <button v-if="sidebarHidden" class="sidebar-open-btn" @click="toggleSidebar" title="显示菜单">
+        ☰
+      </button>
       <router-view />
     </el-container>
 
@@ -149,6 +162,8 @@ const router = useRouter()
 const userStore = useUserStore()
 
 const activePanel = ref('users')
+const sidebarHidden = ref(window.innerWidth <= 768)
+const isMobile = ref(window.innerWidth <= 768)
 const online_users = ref([])
 const channels = ref([])
 const showCreateRoom = ref(false)
@@ -213,6 +228,10 @@ const handleLogout = async () => {
   }
 }
 
+const toggleSidebar = () => {
+  sidebarHidden.value = !sidebarHidden.value
+}
+
 let timer = null
 onMounted(() => {
   fetchChannels()
@@ -222,6 +241,17 @@ onMounted(() => {
   // 初始根据路由状态选择 Tab
   if (route.path.startsWith('/chat')) {
     activePanel.value = 'rooms'
+  }
+})
+
+// 监听窗口尺寸变化检测移动端
+window.addEventListener('resize', () => {
+  const mobile = window.innerWidth <= 768
+  isMobile.value = mobile
+  if (mobile) {
+    sidebarHidden.value = true
+  } else {
+    sidebarHidden.value = false
   }
 })
 
@@ -252,6 +282,87 @@ watch(
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  position: relative;
+  transition: transform 0.3s ease;
+}
+.app-sidebar.hidden {
+  transform: translateX(-100%);
+  position: fixed;
+  left: 0;
+  top: 0;
+  height: 100vh;
+  z-index: 1000;
+  box-shadow: 2px 0 8px rgba(0,0,0,0.2);
+}
+.sidebar-toggle {
+  position: absolute;
+  top: 10px;
+  right: -12px;
+  z-index: 2;
+  background: #fff;
+  border: 1px solid #e4e7ed;
+  border-radius: 50%;
+  cursor: pointer;
+  padding: 4px 6px;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+}
+.sidebar-backdrop {
+  display: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0,0,0,0.3);
+  z-index: 999;
+}
+.sidebar-open-btn {
+  display: none;
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  z-index: 1001;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #409eff;
+  color: white;
+  border: none;
+  font-size: 20px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+}
+.sidebar-open-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 移动端适配 */
+@media (max-width: 768px) {
+  .app-sidebar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    height: 100vh;
+    z-index: 1000;
+    transform: translateX(0);
+  }
+  .app-sidebar.hidden {
+    transform: translateX(-100%);
+  }
+  .sidebar-backdrop.show {
+    display: block;
+  }
+  .sidebar-open-btn {
+    display: flex !important;
+  }
+  .app-main {
+    margin-left: 0 !important;
+  }
+  .app-layout .app-main {
+    flex: 1;
+  }
 }
 .sidebar-header {
   height: 56px;
