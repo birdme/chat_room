@@ -27,17 +27,35 @@ def get_active_sessions_api(
     sessions = get_active_sessions(db)
     result = []
     for s in sessions:
+        # 对自己（当前登录用户）的会话显示完整 IP，其他用户匿名化
+        if s.user_id == current_user.id:
+            display_ip = s.ip
+            display_session_id = s.session_id  # 自己可看到完整 session_id 用于调试
+        else:
+            display_ip = _mask_ip(s.ip)
+            display_session_id = ""
         result.append({
-            "session_id": s.session_id,
+            "session_id": display_session_id,
             "user_id": s.user_id,
             "username": s.username,
             "nickname": s.nickname,
-            "ip": s.ip,
+            "ip": display_ip,
             "terminal_type": s.terminal_type,
             "is_online": s.is_active,
             "connected_at": s.created_at.isoformat() if s.created_at else None,
         })
     return result
+
+
+def _mask_ip(ip: str) -> str:
+    """匿名化 IP 地址，只显示前两段网段"""
+    if not ip or ip == "unknown":
+        return "unknown"
+    parts = ip.split(".")
+    if len(parts) == 4:
+        return f"{parts[0]}.{parts[1]}.*.*"
+    # IPv6 或其他格式直接隐藏
+    return "***"
 
 
 @router.post("/logout")
