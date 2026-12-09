@@ -142,6 +142,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Setting } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { channelApi } from '@/api/channel'
+import request from '@/api/request'
 
 const route = useRoute()
 const router = useRouter()
@@ -169,18 +170,11 @@ const fetchChannels = async () => {
 }
 
 const fetchOnlineUsers = async () => {
-  // 在线会话列表：等待后端实现 `GET /api/sessions/active` 接口后自动填充
-  // 当前接口未实现时静默失败
   try {
-    const token = localStorage.getItem('token')
-    const res = await fetch('/api/sessions/active', {
-      headers: { Authorization: `Bearer ${token}` }
-    })
-    if (res.ok) {
-      online_users.value = await res.json()
-    }
+    const res = await request.get('/sessions/active')
+    online_users.value = res || []
   } catch {
-    // ignore - 接口未实现
+    online_users.value = []
   }
 }
 
