@@ -163,6 +163,11 @@ const connectWebSocket = (chatId) => {
 
   ws.onclose = () => {
     online.value = false
+    // 组件卸载后不再重连
+    const current = private_chat_id.value
+    if (current && !isUnmounted) {
+      setTimeout(() => connectWebSocket(current), 3000)
+    }
   }
 
   ws.onerror = () => {
