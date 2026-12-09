@@ -41,7 +41,7 @@ def get_active_sessions_api(
 
 
 @router.post("/logout")
-def logout(
+async def logout(
     request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
