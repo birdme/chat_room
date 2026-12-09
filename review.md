@@ -1,134 +1,114 @@
-# Web 前端代码 Review 报告
+# 内网聊天室前端 Review 报告 v2
 
-> 日期：2026-11-24
-> 范围：`web/src/` 下所有 Vue 组件、Pinia stores、API 封装、路由
-> 对照：后端已实现的 REST API（见 OpenAPI schema）
+> Review 日期：2026-12-09
+> 基于当前代码（2026-12-09 最新提交 `ac4431a`）进行代码审查
 
----
+## 一、高优先级问题（功能缺陷/运行时错误）
 
-## 一、严重问题（影响功能/数据正确性）
+### G-01【高】WebSocket `read` 消息处理崩溃（ImportError）
+- **位置**：`backend/app/websocket/handlers.py` → `_handle_read()`
+- **问题**：函数内 `from app.crud.message import update_read_status` 导入了不存在的函数
+  `crud/message.py` 中根本没有名为 `update_read_status` 的方法
+- **影响**：任何客户端通过 WS 发送 `{"type": "read"}` 消息时都会触发 ImportError，
+  该消息类型在详细设计中列为支持的消息类型，但实际未实现
+- **建议**：
+  - 在 `crud/message.py` 中实现 `update_read_status`（或 `update_read_status(db, user_id, scope, room_id, message_id)`）
+  - 或者在 `_handle_read` 中暂时移除调用，仅返回 received 确认
 
-### F-01【高】API 路径与后端不匹配
-- **位置**：`web/src/api/user.js`
-- **问题**：`userApi.changePassword()` 调 `PUT /user/password`，`getProfile()` 调 `GET /user/profile`。
-  但后端实际没有 `/api/user/*` 路由（只有 `/api/auth/me` 的 GET/PUT）。
-  导致**修改密码功能完全不可用**（Settings.vue 点击保存会 404）。
-- **后端应有接口**：
-  - `PUT /api/auth/me`（body 可含 password）
-  - `GET /api/auth/me`
-- **建议**：`userApi` 改为对齐 `/api/auth/me`；或在后端补 `/api/user/password` 端点。
+### G-02【高】`POST /api/sessions/logout` 创建异步任务可能失败
+- **位置**：`backend/app/api/sessions.py` → `logout()`
+- **问题**：`logout` 是同步 `def` 函数（非 `async def`），内部调用 `asyncio.create_task(...)`
+  在线程池线程中没有运行中的事件循环，`asyncio.create_task` 会引发
+  `RuntimeError: no running event loop`
+  （`asyncio.create_task` 要求的运行 loop 必须在调用线程中存在）
+- **影响**：当用户点击"退出登录"时后端会报错
+- **建议**：
+  - 将 `logout` 改为 `async def logout(...)` 以使其在异步上下文中执行
+  - 或者改用 `asyncio.run_coroutine_threadsafe(...)` (如果 loop 存在)
+  - 或者移除 WebSocket 断开逻辑，直接直接使用 manager.disconnect(...) 同步方法
 
-### F-02【高】频道删除接口不存在
-- **位置**：`web/src/api/channel.js` → `delete(id) { return request.delete('/rooms/' + id) }`
-- **问题**：后端 OpenAPI 中没有 `DELETE /api/rooms/{room_id}` 路由（只有 PUT）。
-  Channels.vue 的「删除」按钮点击后必然 404。
-- **建议**：后端补 `DELETE /api/rooms/{room_id}`；或前端改为调用已有的禁用接口。
-
-### F-03【高】聊天室路由与后端 WebSocket 路径冲突
-- **位置**：`web/src/views/ChatRoom.vue` → `getWebSocketUrl()`
-- **问题**：前端 WS URL 为 `/ws/room/${roomId}?token=...`，但 dev 代理（vite.config.js）只代理了 `/ws`。
-  生产环境 Nginx 如果直接托管 `/ws/room/...`，会与前端 Vite 开发端口（5173）不匹配。
-- **建议**：确认生产 Nginx 对 `/ws` 的代理配置；开发代理中 `/ws` 的 proxy 目标正确（`ws://localhost:8000`）。
-
-### F-04【高】`utils/axios.js` 已被废弃但仍被引用
-- **位置**：`web/src/stores/chat.js` 引用了 `@/utils/axios`
-- **问题**：`utils/axios.js` 的 baseURL 写死为 `http://localhost:8765`（DeepSeek 桥接端口，不是后端）。
-  一旦该 store 被使用会连接错误服务器。
-  同时该 store 中调用的接口路径为 `/api/channels`、`/api/messages/{channelName}`，
-  与后端实际 REST 路径（`/api/rooms`、`/api/messages/room/{room_id}`）不匹配。
-- **建议**：chat store 不再使用，或应改用 `@/api/request.js` 并修正 API 路径。
-
----
+### G-03【高】前端 `PrivateChat.vue` 中发送的文件消息不会被 WebSocket 推送
+- **位置**：`backend/app/websocket/handlers.py` → `_handle_private_new_message`
+- **问题**：当用户通过 `POST /api/messages/upload` 上传文件时，后端创建了 `msg_type=file` 消息并写入
+  数据库和 JSONL，但**没有通过 WebSocket 广播给对方**。文件消息只能通过刷新/重新加载历史消息才能看到
+- **建议**：
+  - 在 `FileService.upload_file` 成功创建消息后调用 WebSocket 管理器的 `broadcast_to_private_chat` 推到对方
+  - 或前端在上传成功后本地手动将消息追加到消息列表，并通过 WebSocket 手动广播
 
 ## 二、中等问题（体验/可维护性）
 
-### F-05【中】`Settings.vue` 修改密码接口不可用（见 F-01）
-- 已合并到 F-01，前端页面存在但无法工作。
+### G-04【中】`PrivatChat.vue` 中 `isUnmounted` 变量未使用
+- **位置**：`web/src/views/PrivateChat.vue`
+- **问题**：`isUnmounted` 变量被赋值（`isUnmounted = true`）但从未在 `onclose` 重连逻辑中读取（ChatRoom.vue 中有对应逻辑，PrivateChat 中没有）
+- **建议**：如果私聊也应有自动重连逻辑，需要实现；否则删除该变量
 
-### F-06【中】WebSocket 发送消息缺少 `room_id`
-- **位置**：`web/src/views/ChatRoom.vue` → `sendMessage()`
-- **问题**：发送 WS 消息时 `ws.send(JSON.stringify({ type: "new_message", content: text }))`，
-  没有带 `room_id`。后端 `websocket/handlers.py` 的 `_handle_new_message` 会从 `scope` 中取 `room_id`，
-  scope 在连接时注入，所以功能正常。
-  但如果用户切换到其他房间，`channelId` 变化后 scope 未变，可能发错房间。
-- **建议**：始终显式携带 `room_id`，并在收到 `onclose` 后防止重复重连（加 isUnmounted 标志）。
+### G-05【中】`AppLayout.vue` 使用的 `fetch` 绕过统一 axios 实例
+- **位置**：`web/src/components/AppLayout.vue` → `fetchOnlineUsers()`
+- **问题**：`fetchOnlineUsers` 使用 `fetch()` 而非 `request` axios 实例，失去了
+  `request.js` 提供的统一错误处理（401 跳转登录 / ElMessage 显示），且没有超时控制
+- **建议**：改用 `request.get('/sessions/active')` 统一通过 axios 实例调用
 
-### F-07【中】聊天历史分页与无限滚动缺失
-- **位置**：`web/src/views/ChatRoom.vue` → `fetchHistory()`
-- **问题**：`messageApi.list()` 未传 `skip` / `limit` 参数，后端默认取前 100 条。
-  没有「加载更多」或无限滚动，聊天消息超过 100 条后无法查看更早记录。
-- **建议**：增加分页逻辑（`skip` / `limit`），滚动到顶部时加载更多。
+### G-06【中】`manager.py` 中 `_heartbeat_loop` 超时断线逻辑存在死代码
+- **位置**：`backend/app/websocket/manager.py` → `_heartbeat_loop()`
+- **问题**：心跳循环的 `for` 循环中使用 `continue` 后连带着空提交 `# 没有活跃连接时停止心跳循环` 且
+  `else` 直接 `break`——这个 `else` 不会在 continue 后执行（因为 `continue` 跳过后面的代码直接进下一轮循环）
+  - 且 `except Exception` 后的 `continue` 使得 `# 检查 pong 超时` 成为不可达代码
+- **建议**：重构心跳循环，移除 `continue`，改为正常流程检查
 
-### F-08【中】`Router` 守卫引用 store 时机问题
-- **位置**：`web/src/router/index.js` → `router.beforeEach`
-- **问题**：在 `beforeEach` 中调用 `useUserStore()`。如果路由守卫在 Pinia 实例化之前触发可能报错（虽然 Pinia 通常在 `app.use(pinia)` 前已可用）。
-  更关键的是使用了 `store.isLoggedIn`（camelCase），但 store 暴露的是 `is_logged_in`（snake_case）。
-- **建议**：改为 `store.is_logged_in`；或将 store 的 getter 也暴露为 `isLoggedIn`。
+### G-07【中】`manager.py` 的 `disconnect` 匹配连接逻辑不精确
+- **位置**：`backend/app/websocket/manager.py` → `disconnect()`
+- **问题**：如果指定了 `room_id`，但用户有多条连接（同一用户在 chat room 和 private chat），
+  且只有一条匹配 `room_id`，但还有一条 `private_chat_id` 的连接未被移除。在 `disconnect()` 时
+  将这些连接被迫一起 pop 掉整个用户，可能导致另一条在线连接状态不准确
+- **建议**：除了 `room_id`/`private_chat_id` 匹配外，还应该考虑 `conn_id` 作为匹配依据
 
-### F-09【中】`Friends.vue` 与 `api/friend.js` 为空文件
-- **位置**：`web/src/views/Friends.vue`（0 字节）、`web/src/api/friend.js`（0 字节）
-- **问题**：好友/私聊功能完全没有实现（后端有 private_chat 支持）。
-  而且路由配置中根本没有 `/friends` 路由，页面无法访问。
-- **建议**：补齐朋友/私聊列表页面，或从路由中移除该入口（当前路由无 `/friends`，只是文件残留）。
+### G-08【中】在线会话接口向所有用户暴露了所有用户的活跃会话
+- **位置**：`backend/app/api/sessions.py` → `get_active_sessions_api`
+- **问题**：任何登录用户都能调用该接口查看所有用户的活跃会话（含 IP、用户ID、终端类型），
+  可能存在隐私泄露风险
+- **建议**：考虑只返回"活跃会话"但匿名化 IP（如只显示前 2 段），或限定为好友/同房间成员
 
----
+## 三、低优先级问题（代码质量/规范化）
 
-## 三、低问题（代码质量/一致性）
+### G-09【低】`api/auth.py` 中 register 函数创建会话与 login 的逻辑重复
+- **位置**：`backend/app/api/auth.py` → `register()`
+- **问题**：`register` 手动解析 client_info 并调用 `create_login_session` 然后覆盖 token，
+  与 `AuthService.login` 的逻辑重复。注册也应走 `AuthService.register` 来完成会话创建
+- **建议**：将 client_info 解析和会话创建逻辑抽象到 `AuthService`，在 register 中也统一调用
 
-### F-10【低】`api/message.js` 的 `delete(channelId, messageId)` 中 `channelId` 未使用
-- **位置**：`web/src/api/message.js`
-- **问题**：参数 `channelId` 在函数体内没有用到（直接调用 DELETE `/messages/{messageId}`）。
-- **建议**：删除该参数或加 `_` 前缀。
+### G-10【低】`message_service.py` 中 `get_private_messages` 查询没有使用 `joinedload(Message.private_chat)` or `joinedload(Message.sender)` 
+- **位置**：`backend/app/crud/message.py` → `get_private_messages()`
+- **问题**：该查询有 `joinedload(Message.sender)`（已有），但 `Message.attachments` 使用 `lazy="selectin"`，
+  在 SQLAlchemy 2.0 中可能产生 N+1 查询；而 `_to_response` 中 `msg.attachments` 会触发额外查询
+- **建议**：在 `get_private_messages` 中添加 `.options(joinedload(Message.attachments))` 预加载
 
-### F-11【低】字段命名不一致
-- **位置**：`web/src/stores/user.js`、`web/src/router/index.js`
-- **问题**：store 中暴露 `is_logged_in`（snake_case），但其他地方用 `isLoggedIn`（camelCase）。
-  `AGENTS.md` 要求全项目统一 snake_case。
-- **建议**：统一为 `is_logged_in`。
+### G-11【低】`backend/app/utils/response.py` 未使用
+- **位置**：`backend/app/utils/response.py`
+- **问题**：该文件是否存在？如果存在且无引用，应删除或使用
 
-### F-12【低】全局 CSS 重复/冗余
-- **位置**：`web/src/styles/app.scss` 与 `web/src/styles/global.css`
-- **问题**：两个文件都有全局 reset 样式（`* { margin: 0; padding: 0; }`），内容重复。
-  且 `main.js` 只引入了 `app.scss`，`global.css` 未被引用。
-- **建议**：合并为一个文件，删除未引用文件。
+### G-12【低】`core/websocket_manager.py` 已废弃但未删除
+- **位置**：`backend/app/core/websocket_manager.py`
+- **问题**：该文件标记为"已废弃（委托给 websocket/manager.py）"，应删除
 
-### F-13【低】`ChatRoom.vue` 中的 `msg.sender_name || msg.sender_nickname` 冗余
-- **位置**：`web/src/views/ChatRoom.vue` 模板
-- **问题**：后端 `MessageResponse` 只有 `sender_name`，没有 `sender_nickname` 字段，`||` 右分支永远为空。
-- **建议**：直接使用 `msg.sender_name`。
+### G-13【低】`sessions.py` 中 `get_session_by_session_id` 未被使用
+- **位置**：`backend/app/crud/login_session.py` → `get_session_by_session_id()`
+- **问题**：该函数被定义但未在任何地方引用
+- **建议**：如果后续需要精确失效某个会话（当前 `deactivate_user_sessions` 一下全失效），可以使用它
 
-### F-14【低】`chat.js` store 未被任何视图使用
-- **位置**：`web/src/stores/chat.js`
-- **问题**：定义的 `useChatStore` 没有被任何 `.vue` 文件 import。属于废弃代码。
-- **建议**：删除或在现有页面中使用。
-
-### F-15【低】`utils/axios.js` 与 `api/request.js` 重复封装
-- **位置**：`web/src/utils/axios.js` 与 `web/src/api/request.js`
-- **问题**：两个 axios 实例重复，功能类似但 baseURL 不同（一个写死 8765，一个用环境变量）。
-- **建议**：仅保留 `api/request.js`，删除 `utils/axios.js`。
-
-### F-16【低】`vite.config.js` 缺少 `@` alias 配置的 `__dirname` 兼容
-- **位置**：`web/vite.config.js`
-- **问题**：`path.resolve(__dirname, 'src')` 在 ESM 模式（Vite 默认）下可能无法使用 `__dirname`（Node ESM 没有 `__dirname`）。
-- **建议**：使用 `fileURLToPath(new URL('./src', import.meta.url))` 替代。
+### G-14【低】`AuthService.refresh_token` 生成的 token 没有 `session_id`
+- **位置**：`backend/app/services/auth_service.py` → `refresh_token()`
+- **问题**：`refresh_token` 生成的 token 不包含 `session_id`，如果使用该 token 连接 WebSocket
+  则 `session_id` 为空，WS 断开时不会更新对应 login_session 状态
+- **建议**：refresh_token 应带上原 token 中的 session_id
 
 ---
 
-## 四、汇总
+## 启发式改进建议（非阻塞）
 
-### 按严重程度
-
-| 级别 | 数量 | 编号 |
-|------|------|------|
-| 高 | 4 | F-01, F-02, F-03, F-04 |
-| 中 | 5 | F-05, F-06, F-07, F-08, F-09 |
-| 低 | 7 | F-10, F-11, F-12, F-13, F-14, F-15, F-16 |
-
-### 优先建议
-
-1. **修复 F-01/F-02**（API 路径不匹配）——导致 Settings 修改密码、Channel 删除功能直接不可用。
-2. **修复 F-04**（`utils/axios.js` 指向错误服务器）——一旦 chat store 被使用会连错后端。
-3. **补齐 F-09**（Friends 页面为空）——或从路由中明确移除。
-4. **后续优化**：分页、WebSocket 显式 room_id、store 命名一致性等。
+1. **`Crud` 层文件名** - 建议统一使用 `crud/` 作为前缀命名模式
+2. **统一会话生命周期** - `POST /api/sessions/logout` 与 `deactivate_user_sessions` 当前会一次全部失效，
+   更合理的做法是精确失效当前 session（每个 token 只失效自己）
+3. **消息列表去重** - ChatRoom.vue 与 PrivateChat.vue 的消息去重逻辑相同，可提取为 util
 
 ---
+*Review 撰写完成日期：2026-12-09*
