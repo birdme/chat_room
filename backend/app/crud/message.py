@@ -41,7 +41,10 @@ def get_room_messages(db: Session, room_id: int, skip: int = 0,
                       limit: int = 100) -> List[Message]:
     return (
         db.query(Message)
-        .options(joinedload(Message.sender))
+        .options(
+            joinedload(Message.sender),
+            joinedload(Message.attachments),
+        )
         .filter(Message.room_id == room_id, Message.is_deleted.is_(False))
         .order_by(desc(Message.created_at))
         .offset(skip)
@@ -55,7 +58,10 @@ def get_private_messages(db: Session, private_chat_id: int, skip: int = 0,
     """获取私聊历史消息"""
     return (
         db.query(Message)
-        .options(joinedload(Message.sender))
+        .options(
+            joinedload(Message.sender),
+            joinedload(Message.attachments),
+        )
         .filter(
             Message.private_chat_id == private_chat_id,
             Message.is_deleted.is_(False),
