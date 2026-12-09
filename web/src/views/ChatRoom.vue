@@ -23,6 +23,14 @@
           @click="exportMessages"
           title="导出聊天记录"
         />
+        <el-button
+          type="danger"
+          size="small"
+          @click="leaveRoom"
+          title="退出聊天室"
+        >
+          退出
+        </el-button>
       </div>
     </div>
 
@@ -206,6 +214,24 @@ const fetchMembers = async () => {
   }
 }
 
+const leaveRoom = async () => {
+  try {
+    await ElMessageBox.confirm(`确定退出"${channel_name.value}"？`, '提示', {
+      confirmButtonText: '确定',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
+    await channelApi.leave(room_id.value)
+    ElMessage.success('已退出聊天室')
+    disconnectWebSocket()
+    router.push("/")
+  } catch (err) {
+    if (err !== 'cancel') {
+      ElMessage.error(err.message || '退出失败')
+    }
+  }
+}
+
 const handleFileUpload = async (e) => {
   const file = e.target.files?.[0]
   if (!file) return
@@ -379,6 +405,13 @@ const initRoom = async (roomId) => {
   channel_name.value = `频道 #${roomId}`
   hasMore.value = true
   messages.value = []
+  // 先加入聊天室（已是成员则幂等成功）
+  try {
+    await channelApi.join(roomId)
+  } catch (err) {
+    // 如果加入失败（例如房间已满），仍然可以查看但不能发消息
+    ElMessage.warning(err.message || '加入聊天室失败')
+  }
   try {
   const res = await channelApi.getDetail(roomId)
     if (res?.name) channel_name.value = res.name

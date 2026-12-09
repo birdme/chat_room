@@ -63,7 +63,7 @@ class AuthService:
                 return AuthResult(success=False, message="邮箱已被注册", error_code="AUTH_001")
         try:
             user = create_user(db, username=data.username, password=data.password,
-                               nickname=data.nickname, email=data.email or "",
+                               nickname=data.nickname or data.username, email=data.email or "",
                                avatar=data.avatar or "")
         except Exception as e:
             return AuthResult(success=False, message=f"注册失败: {str(e)}", error_code="AUTH_001")

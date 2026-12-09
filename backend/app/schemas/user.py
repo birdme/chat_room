@@ -7,7 +7,7 @@ class UserCreate(BaseModel):
     """创建用户请求"""
     username: str = Field(..., min_length=3, max_length=50, description="用户名")
     password: str = Field(..., min_length=6, max_length=128, description="密码")
-    nickname: str = Field(..., min_length=1, max_length=50, description="昵称")
+    nickname: Optional[str] = Field(None, min_length=1, max_length=50, description="昵称")
     email: Optional[EmailStr] = Field(None, max_length=100, description="邮箱")
     avatar: Optional[str] = Field(None, description="头像URL")
 

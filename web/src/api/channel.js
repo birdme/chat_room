@@ -7,6 +7,12 @@ export const channelApi = {
   getDetail(id) {
     return request.get('/rooms/' + id)
   },
+  join(id) {
+    return request.post('/rooms/' + id + '/join')
+  },
+  leave(id) {
+    return request.post('/rooms/' + id + '/leave')
+  },
   create(data) {
     return request.post('/rooms', data)
   },
