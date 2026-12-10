@@ -28,15 +28,13 @@
           <span class="msg-time">{{ formatTime(msg.created_at) }}</span>
         </div>
         <div v-if="msg.msg_type === 'file'" class="msg-content file-msg">
-          <a
+          <span
             v-if="msg.attachments && msg.attachments.length"
-            :href="`/api/messages/files/${msg.attachments[0].id}/download`"
             class="file-link"
-            target="_blank"
-            :download="msg.attachments[0].original_name || msg.content"
+            @click.prevent="downloadFile(msg)"
           >
             📎 {{ msg.attachments[0].original_name || msg.content }}
-          </a>
+          </span>
           <span v-else>📎 {{ msg.content }}</span>
         </div>
         <div v-else class="msg-content">{{ msg.content }}</div>
@@ -241,6 +239,21 @@ const exportMessages = async () => {
   }
 }
 
+const downloadFile = async (msg) => {
+  if (!msg.attachments || !msg.attachments.length) return
+  try {
+    const res = await request.get(`/messages/files/${msg.attachments[0].id}/download`, { responseType: "blob" })
+    const blob = new Blob([res])
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = msg.attachments[0].original_name || msg.content || "file"
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch (err) {
+    ElMessage.error(err.message || "下载失败")
+  }
+}
 const handleFileUpload = async (e) => {
   const file = e.target.files?.[0]
   if (!file) return
