@@ -2,6 +2,7 @@
 消息服务层
 """
 from typing import Optional, List
+from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.crud import (
@@ -18,6 +19,7 @@ from app.services.chat_record_service import ChatRecordService
 
 
 class MessageServiceError(Exception):
+    """消息服务异常"""
     def __init__(self, message: str, error_code: str = ""):
         self.message = message
         self.error_code = error_code
@@ -160,13 +162,24 @@ class MessageService:
     def _to_response(msg: Message, sender: Optional[User] = None) -> MessageResponse:
         if sender is None and msg.sender:
             sender = msg.sender
-        resp = MessageResponse.model_validate(msg)
-        if sender:
-            resp.sender_name = sender.nickname or sender.username
-            resp.sender_avatar = sender.avatar or ""
-        else:
-            resp.sender_name = f"用户{msg.sender_id}"
-            resp.sender_avatar = ""
-        if msg.attachments:
-            resp.attachments = [AttachmentResponse.model_validate(a) for a in msg.attachments]
-        return resp
+
+        def _dt_str(v):
+            if isinstance(v, datetime):
+                return v.isoformat()
+            return v if v else ""
+
+        return MessageResponse(
+            id=msg.id,
+            room_id=getattr(msg, "room_id", None),
+            private_chat_id=getattr(msg, "private_chat_id", None),
+            sender_id=msg.sender_id,
+            sender_name=sender.nickname or sender.username if sender else f"用户{msg.sender_id}",
+            sender_avatar=sender.avatar or "" if sender and sender.avatar else "",
+            msg_type=msg.msg_type or "text",
+            content=msg.content or "",
+            reply_to=getattr(msg, "reply_to", 0) or 0,
+            is_pinned=getattr(msg, "is_pinned", False) or False,
+            created_at=_dt_str(msg.created_at),
+            updated_at=_dt_str(getattr(msg, "updated_at", "")),
+            attachments=[AttachmentResponse.model_validate(a) for a in msg.attachments] if msg.attachments else [],
+        )

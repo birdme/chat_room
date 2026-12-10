@@ -27,9 +27,6 @@ def get_or_create_private_chat(
     
     返回 private_chat_id 及目标用户信息。
     """
-    if target_user_id == current_user.id:
-        raise HTTPException(status_code=400, detail="不能与自己发起私聊")
-    
     # 创建（幂等）或获取已有会话
     chat = create_private_chat(db, current_user.id, target_user_id)
     
@@ -60,9 +57,6 @@ def export_private_messages(
 
     要求：当前用户与 target_user_id 之间存在私聊会话（或 target 为用户自己）。
     """
-    if target_user_id == current_user.id:
-        raise HTTPException(status_code=400, detail="不能导出与自己的私聊记录")
-
     # 验证私聊会话存在且当前用户是参与者
     chat = get_private_chat_by_users(db, current_user.id, target_user_id)
     if not chat:

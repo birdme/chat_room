@@ -35,6 +35,46 @@
 - 引号、反引号、`'@` 太多导致 here-string 不好用时，用 base64 纯 ASCII 传输：
   `python -c "import base64; open(r'D:\path\f.md','wb').write(base64.b64decode('BASE64'))"`
 
+### apply_patch 在本项目怎么用（实测踩过的坑）
+
+格式（Codex 解析器只认这个，写错直接 `verification failed`）：
+
+```
+*** Begin Patch
+*** Update File: D:\chat_room\backend\app\services\message_service.py
+ 上下文行（原样，含全部前导空格）
+-要删除的行
++要新增的行
+*** End Patch
+```
+
+- 第一行必须 `*** Begin Patch`，最后一行必须 `*** End Patch`
+- 块头只能是 `*** Add File: <绝对路径>` / `*** Update File: <绝对路径>` / `*** Delete File: <绝对路径>`
+- **禁止 git 统一 diff 语法**：不要写 `--- a/...`、`+++ b/...`、`@@ -0,0 +1,2 @@`
+- 新增文件时内容每行都要以 `+` 开头
+
+**本项目最大的坑：缩进。** 后端是 12 空格嵌套的 Python 服务层，实测模型写 patch 时
+**经常把 12 空格压成 1~8 个**，于是报 `Failed to find expected lines` —— 不是工具坏了，
+是上下文没对上（代理日志能证明发出去的就是错缩进）。
+
+所以**缩进敏感的位置**（`backend\app\services\*`、`backend\app\api\*` 里的嵌套调用），
+不要用 `*** Update File:` 逐行改，按这个顺序选：
+
+1. **首选：`exec_command` + python 精确字符串替换**（最可靠）：
+   ```python
+   t = open(p, encoding='utf-8', newline='').read()
+   t = t.replace('ChatService.', 'ChatRecordService.')
+   open(p, 'w', encoding='utf-8', newline='').write(t)
+   ```
+   改完立刻用 grep 确认目标字符串残留为 0，再跑 `python -c "import app"` 验证。
+2. 次选：小文件整篇重写 —— `*** Delete File:` + `*** Add File:`
+3. 只有上下文短、缩进浅（0~4 空格）时才用 `*** Update File:`
+
+连续两次 `Failed to find expected lines` 必须换招，**不要反复重试同一种写法**。
+
+实例（2026-12-10）：`ChatService` → `ChatRecordService` 的改名，模型试了 6 次
+patch 全失败在缩进上；用上面第 1 条一次成功（2 处替换，后端 import 通过）。
+
 ## 数据库字段命名规范
 
 - **全项目统一使用蛇形命名（snake_case）**，前后端均适用

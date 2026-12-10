@@ -16,9 +16,13 @@ class AttachmentResponse(BaseModel):
 
     @classmethod
     def model_validate(cls, obj: Any) -> "AttachmentResponse":
-        if hasattr(obj, "created_at") and isinstance(obj.created_at, datetime):
-            obj.created_at = obj.created_at.isoformat()
-        return super().model_validate(obj)
+        data = {}
+        for key in ("id", "message_id", "filename", "original_name",
+                    "file_size", "mime_type", "created_at"):
+            data[key] = getattr(obj, key, None)
+        if isinstance(data.get("created_at"), datetime):
+            data["created_at"] = data["created_at"].isoformat()
+        return super().model_validate(data)
 
 
 class MessageCreate(BaseModel):
@@ -46,14 +50,6 @@ class MessageResponse(BaseModel):
 
     model_config = {"from_attributes": True}
 
-    @classmethod
-    def model_validate(cls, obj: Any) -> "MessageResponse":
-        if hasattr(obj, "created_at") and isinstance(obj.created_at, datetime):
-            obj.created_at = obj.created_at.isoformat()
-        if hasattr(obj, "updated_at") and isinstance(obj.updated_at, datetime):
-            obj.updated_at = obj.updated_at.isoformat()
-        return super().model_validate(obj)
-
 
 class MessageSearch(BaseModel):
     room_id: int
@@ -61,4 +57,4 @@ class MessageSearch(BaseModel):
     sender_id: Optional[int] = None
     msg_type: Optional[str] = None
     page: int = Field(default=1, ge=1)
-    page_size: int = Field(default=50, ge=1, le=200)
+    page_size: int = Field(default=20, ge=1, le=200)
