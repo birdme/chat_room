@@ -14,6 +14,8 @@ from app.models.user import User
 from app.crud.message import get_message
 from app.schemas.message import MessageCreate
 from app.services.message_service import MessageService, MessageServiceError
+from app.services.notification_service import send_message_notification
+
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +184,11 @@ async def _handle_new_message(data: dict, user_id: int, scope: dict, db: Session
             {"type": "new_message", "message": message_data},
             room_id,
         )
+        await send_message_notification(
+            message_data=message_data,
+            room_id=room_id,
+            sender_id=user_id,
+        )
 
     elif private_chat_id:
         # 发送到私聊
@@ -189,6 +196,11 @@ async def _handle_new_message(data: dict, user_id: int, scope: dict, db: Session
         await manager.broadcast_to_private_chat(
             {"type": "new_message", "message": message_data},
             private_chat_id,
+        )
+        await send_message_notification(
+            message_data=message_data,
+            private_chat_id=private_chat_id,
+            sender_id=user_id,
         )
 
 

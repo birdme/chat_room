@@ -138,3 +138,8 @@
 - 登录/注册/频道列表/聊天室/好友/设置 6 个页面
 - WebSocket 完整实现（连接/心跳/自动重连/房间+私聊）
 - 文件上传、回复、提及、消息编辑/删除等功能
+
+### 2026-12-10 — 全局未读通知通道
+- 新增 `/ws/notifications` 全局 WebSocket 通道（登录后常连）
+- 新增 `notification_service.py`，向相关用户推送 `new_message_notification`
+- 前端新增 `useGlobalNotifications()`，自动累加未读计数（房间/私聊）

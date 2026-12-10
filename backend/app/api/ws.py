@@ -49,6 +49,16 @@ async def websocket_room_endpoint(
     await _handle_ws_connection(websocket, room_id=room_id, token=token, db=db)
 
 
+@router.websocket("/notifications")
+async def websocket_notifications_endpoint(
+    websocket: WebSocket,
+    token: str = Query(...),
+    db: Session = Depends(get_db),
+):
+    """全局通知 WebSocket 端点（每个登录用户连接）"""
+    await _handle_notification_connection(websocket, token=token, db=db)
+
+
 @router.websocket("/private/{private_chat_id}")
 async def websocket_private_endpoint(
     websocket: WebSocket,
@@ -71,6 +81,65 @@ async def websocket_endpoint_legacy(
     await _handle_ws_connection(websocket, room_id=room_id, token=token, db=db)
 
 
+async def _handle_notification_connection(
+    websocket: WebSocket,
+    db: Session,
+    token: str,
+):
+    """全局通知连接，不绑定房间或私聊"""
+    payload = await verify_token(token)
+    if payload is None:
+        await websocket.close(code=4001, reason="无效的 Token")
+        return
+
+    raw_user_id = payload.get("sub")
+    if raw_user_id is None:
+        await websocket.close(code=4001, reason="Token 中缺少用户信息")
+        return
+
+    try:
+        user_id = int(raw_user_id)
+    except (ValueError, TypeError):
+        await websocket.close(code=4001, reason="Token 中用户信息格式错误")
+        return
+
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        await websocket.close(code=4001, reason="用户不存在")
+        return
+
+    await manager.connect(
+        websocket=websocket,
+        user_id=user_id,
+        room_id=None,
+        private_chat_id=None,
+        username=user.username,
+        nickname=user.nickname,
+        client_info={"ip": websocket.client.host if websocket.client else "unknown"},
+    )
+
+    await manager.send_personal_message(
+        {
+            "type": "connected",
+            "channel": "notifications",
+            "user_id": user_id,
+            "nickname": user.nickname,
+        },
+        user_id,
+    )
+
+    try:
+        while True:
+            raw_data = await websocket.receive_text()
+            await handle_message(raw_data, user_id, {}, db)
+    except WebSocketDisconnect:
+        logger.info(f"用户 {user_id} 通知通道断开")
+    except Exception as e:
+        logger.error(f"通知通道错误 (user={user_id}): {e}", exc_info=True)
+    finally:
+        manager.disconnect(user_id, conn_id=id(websocket))
+
+
 async def _handle_ws_connection(
     websocket: WebSocket,
     db: Session,
@@ -88,6 +157,11 @@ async def _handle_ws_connection(
     user_id: int = payload.get("sub")
     if user_id is None:
         await websocket.close(code=4001, reason="Token 中缺少用户信息")
+        return
+    try:
+        user_id = int(user_id)
+    except (ValueError, TypeError):
+        await websocket.close(code=4001, reason="Token 中用户信息格式错误")
         return
 
     # 获取 session_id（若 token 中有）

@@ -161,12 +161,15 @@ import { useUserStore } from '@/stores/user'
 import { channelApi } from '@/api/channel'
 import request from '@/api/request'
 import { useUnreadStore } from '@/stores/unread'
+import { useGlobalNotifications } from '@/composables/useGlobalNotifications'
 
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const unreadStore = useUnreadStore()
+
+useGlobalNotifications()
 
 const activePanel = ref('users')
 const sidebarHidden = ref(window.innerWidth <= 768)

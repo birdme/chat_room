@@ -172,6 +172,11 @@ class ConnectionManager:
             except Exception as e:
                 logger.warning(f"发送消息给用户 {user_id} 失败: {e}")
 
+    async def send_notification(self, message: dict, user_ids):
+        """向指定用户列表推送全局通知"""
+        for uid in set(user_ids):
+            await self.send_personal_message(message, uid)
+
     async def broadcast_to_room(
         self, message: dict, room_id: int, exclude_user: Optional[int] = None
     ):

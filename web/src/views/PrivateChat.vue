@@ -194,7 +194,7 @@ const handleWsMessage = (data) => {
       if (msg) {
         const me = userStore.current_user
         msg.is_self = me && (msg.sender_id === me.id)
-        if (msg.sender_id !== target_user_id.value) {
+        if (!msg.is_self && msg.sender_id !== target_user_id.value) {
           unreadStore.increment("private_" + msg.sender_id)
         }
         const exists = messages.value.some((m) => m.id === msg.id)

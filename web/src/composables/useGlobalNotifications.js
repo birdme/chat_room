@@ -1,0 +1,89 @@
+import { ref, onMounted, onUnmounted } from 'vue'
+import { useUserStore } from '@/stores/user'
+import { useUnreadStore } from '@/stores/unread'
+
+export function useGlobalNotifications() {
+  const userStore = useUserStore()
+  const unreadStore = useUnreadStore()
+
+  let ws = null
+  let heartbeatTimer = null
+  let reconnectTimer = null
+  const connected = ref(false)
+  let disposed = false
+
+  const getWebSocketUrl = () => {
+    const token = localStorage.getItem('token')
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    return `${proto}//${location.host}/ws/notifications?token=${token}`
+  }
+
+  const clearTimers = () => {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer)
+      heartbeatTimer = null
+    }
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+  }
+
+  const disconnect = () => {
+    disposed = true
+    clearTimers()
+    if (ws) {
+      ws.onclose = null
+      ws.close()
+      ws = null
+    }
+    connected.value = false
+  }
+
+  const connect = () => {
+    if (disposed || !userStore.is_logged_in) return
+    disconnect()
+    disposed = false
+
+    ws = new WebSocket(getWebSocketUrl())
+
+    ws.onopen = () => {
+      connected.value = true
+      heartbeatTimer = setInterval(() => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'ping' }))
+        }
+      }, 25000)
+    }
+
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data)
+        if (data.type === 'new_message_notification') {
+          const message = data.message
+          if (!message) return
+
+          if (message.room_id != null) {
+            unreadStore.increment(`room_${message.room_id}`)
+          } else if (message.private_chat_id != null) {
+            unreadStore.increment(`private_${message.sender_id}`)
+          }
+        }
+      } catch {
+        // ignore invalid JSON
+      }
+    }
+
+    ws.onclose = () => {
+      connected.value = false
+      if (!disposed) {
+        reconnectTimer = setTimeout(connect, 3000)
+      }
+    }
+  }
+
+  onMounted(connect)
+  onUnmounted(disconnect)
+
+  return { connected }
+}
