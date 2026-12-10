@@ -49,6 +49,12 @@
           @click="activePanel = 'users'"
         >
           用户列表
+          <span
+            v-if="activePanel === 'rooms' && hidden_private_unread"
+            class="tab-corner-badge"
+          >
+            {{ hidden_private_unread }}
+          </span>
         </button>
         <button
           class="sidebar-tab"
@@ -56,6 +62,12 @@
           @click="activePanel = 'rooms'"
         >
           聊天室
+          <span
+            v-if="activePanel === 'users' && hidden_room_unread"
+            class="tab-corner-badge"
+          >
+            {{ hidden_room_unread }}
+          </span>
         </button>
       </div>
 
@@ -153,7 +165,7 @@
 </template>
 
 <script setup>
-import { ref, watch, onMounted, onUnmounted } from 'vue'
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Setting } from '@element-plus/icons-vue'
@@ -170,6 +182,18 @@ const userStore = useUserStore()
 const unreadStore = useUnreadStore()
 
 useGlobalNotifications()
+
+const hidden_private_unread = computed(() =>
+  Object.entries(unreadStore.unread)
+    .filter(([key]) => key.startsWith('private_'))
+    .reduce((total, [, count]) => total + count, 0)
+)
+
+const hidden_room_unread = computed(() =>
+  Object.entries(unreadStore.unread)
+    .filter(([key]) => key.startsWith('room_'))
+    .reduce((total, [, count]) => total + count, 0)
+)
 
 const activePanel = ref('users')
 const sidebarHidden = ref(window.innerWidth <= 768)
@@ -434,6 +458,24 @@ watch(
   color: #606266;
   cursor: pointer;
   transition: all 0.2s;
+}
+.sidebar-tab {
+  position: relative;
+}
+.tab-corner-badge {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: #f56c6c;
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
 }
 .sidebar-tab:hover {
   color: #409eff;
