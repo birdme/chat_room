@@ -77,10 +77,12 @@
               {{ (item.nickname || '?')[0] }}
             </div>
             <div class="user-detail">
-              <span class="user-name">{{ item.nickname || item.username }}</span>
               <span class="user-status" :class="item.is_online ? 'online' : 'offline'">
                 ●
               </span>
+              <el-badge :value="unreadStore.get_unread('private_' + item.user_id)" :hidden="!unreadStore.get_unread('private_' + item.user_id)">
+                <span class="user-name">{{ item.nickname || item.username }}</span>
+              </el-badge>
               <span class="user-terminal" v-if="item.is_online">
                 [{{ item.terminal_type }} {{ item.ip }}]
               </span>
@@ -112,7 +114,9 @@
             :class="{ active: route.path === `/chat/${room.id}` }"
             @click="router.push(`/chat/${room.id}`)"
           >
-            <span class="room-icon">💬</span>
+            <el-badge :value="unreadStore.get_unread('room_' + room.id)" :hidden="!unreadStore.get_unread('room_' + room.id)">
+              <span class="room-icon">💬</span>
+            </el-badge>
             <div class="room-detail">
               <span class="room-name">{{ room.name }}</span>
               <span class="room-members">{{ room.member_count }}人</span>
@@ -156,10 +160,13 @@ import { Plus, Setting } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { channelApi } from '@/api/channel'
 import request from '@/api/request'
+import { useUnreadStore } from '@/stores/unread'
+
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const unreadStore = useUnreadStore()
 
 const activePanel = ref('users')
 const sidebarHidden = ref(window.innerWidth <= 768)
@@ -234,6 +241,10 @@ const toggleSidebar = () => {
 
 let timer = null
 onMounted(() => {
+  // update browser title with unread count
+  watch(() => unreadStore.total_unread, (v) => {
+    document.title = v ? `(${v}) Chat Room` : 'Chat Room'
+  }, { immediate: true })
   fetchChannels()
   fetchOnlineUsers()
   // 每 15 秒刷新在线用户

@@ -96,12 +96,14 @@ import { ElMessage } from "element-plus"
 import { ArrowLeft, User, Download, Paperclip } from "@element-plus/icons-vue"
 import { useUserStore } from "@/stores/user"
 import { channelApi } from "@/api/channel"
+import { useUnreadStore } from "@/stores/unread"
 import { messageApi } from "@/api/message"
 import request from "@/api/request"
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const unreadStore = useUnreadStore()
 
 const room_id = ref(Number(route.params.id))
 const channel_name = ref("")
@@ -328,6 +330,9 @@ const handleWsMessage = (data) => {
       if (msg) {
         const me = userStore.current_user
         msg.is_self = me && (msg.sender_id === me.id)
+        if (msg.room_id && msg.room_id !== room_id.value) {
+          unreadStore.increment("room_" + msg.room_id)
+        }
         // 去重：避免 WebSocket 推送和 HTTP 加载重复
         const exists = messages.value.some((m) => m.id === msg.id)
         if (!exists) {
@@ -416,6 +421,7 @@ const goBack = () => {
 }
 
 const initRoom = async (roomId) => {
+  unreadStore.clear("room_" + roomId)
   channel_name.value = `频道 #${roomId}`
   hasMore.value = true
   messages.value = []

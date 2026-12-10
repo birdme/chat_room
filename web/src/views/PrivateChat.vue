@@ -72,10 +72,12 @@ import { ArrowLeft, Download, Paperclip } from "@element-plus/icons-vue"
 import { useUserStore } from "@/stores/user"
 import request from "@/api/request"
 import { messageApi } from "@/api/message"
+import { useUnreadStore } from "@/stores/unread"
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const unreadStore = useUnreadStore()
 
 const target_user_id = ref(Number(route.params.userId))
 const target_user = ref(null)
@@ -112,6 +114,7 @@ const scrollToBottom = async () => {
 }
 
 const initChat = async () => {
+  unreadStore.clear("private_" + target_user_id.value)
   try {
     const res = await request.get(`/private/${target_user_id.value}`)
     private_chat_id.value = res.private_chat_id
@@ -191,6 +194,9 @@ const handleWsMessage = (data) => {
       if (msg) {
         const me = userStore.current_user
         msg.is_self = me && (msg.sender_id === me.id)
+        if (msg.sender_id !== target_user_id.value) {
+          unreadStore.increment("private_" + msg.sender_id)
+        }
         const exists = messages.value.some((m) => m.id === msg.id)
         if (!exists) {
           messages.value.push(msg)
