@@ -15,7 +15,13 @@ export default defineConfig({
     proxy: {
       '/api': {
         target: 'http://localhost:8000',
-        changeOrigin: true
+        changeOrigin: true,
+        configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq, req) => {
+            proxyReq.setHeader('X-Forwarded-For', req.socket.remoteAddress || '127.0.0.1')
+            proxyReq.setHeader('X-Forwarded-Proto', 'http')
+          })
+        }
       },
       '/ws': {
         target: 'ws://localhost:8000',

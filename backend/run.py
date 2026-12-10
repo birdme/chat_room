@@ -13,4 +13,6 @@ if __name__ == "__main__":
         port=8000,
         reload=True,
         log_level="info",
+        proxy_headers=True,
+        forwarded_allow_ips="*",
     )
