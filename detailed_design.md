@@ -495,6 +495,12 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - URL: WS /ws/{room_id}?token={token}
 - 说明: 旧版前端兼容路径，行为与 5.6.1 一致
 
+#### 5.6.4 全局通知 WebSocket
+- URL: WS /ws/notifications?token={token}
+- 说明: 登录用户打开应用后常连；不绑定房间/私聊，用于在侧边栏等页面接收新消息通知
+- 推送格式: `{"type": "new_message_notification", "message": {...MessageResponse...}}`
+- 收到后前端按 `message.room_id` / `message.private_chat_id` + `message.sender_id` 累加未读计数
+
 #### WebSocket 消息类型
 
 | type | 方向 | 说明 |
@@ -514,6 +520,7 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 | `message_deleted` | S→C | 消息已删除广播 |
 | `message_pinned` | S→C | 消息已置顶广播 |
 | `connected` | S→C | 连接成功欢迎消息 |
+| `new_message_notification` | S→C | 全局未读通知（`/ws/notifications` 推送） |
 | `error` | S→C | 错误消息 |
 
 ## 6. 错误码设计
@@ -2122,7 +2129,7 @@ backend/app/
 
 ### 17.8 WebSocket 实时通信（当前架构）
 
-- **路由**：`/ws/room/{room_id}`, `/ws/private/{private_chat_id}`, `/ws/{room_id}`（兼容旧版）
+- **路由**：`/ws/room/{room_id}`, `/ws/private/{private_chat_id}`, `/ws/notifications`, `/ws/{room_id}`（兼容旧版）
 - **认证层**：`api/ws.py` 校验 JWT Token（query parameter `token`），验证房间/私聊成员资格
 - **消息处理**：`websocket/handlers.py` 委托 `MessageService` 处理消息业务（发送/删除/置顶）
 - **消息类型**：
@@ -2142,6 +2149,12 @@ backend/app/
     -> type == 'delete_message'  -> MessageService.delete_message() + broadcast
     -> type == 'pin_message'     -> MessageService.pin_message() + broadcast
     -> type == 'ping'            -> 回复 pong
+
+客户端 -> WS /ws/notifications?token=xxx -> api/ws.py（仅验证JWT，不检查成员）
+  -> 常连接收 new_message_notification
+  -> notification_service.send_message_notification()
+       -> 房间消息: 推送给房间成员（除发送者）
+       -> 私聊消息: 推送给另一位参与者
 ```
 
 ### 17.9 项目亮点
