@@ -8,7 +8,7 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas.room import RoomCreate, RoomResponse, RoomUpdate, RoomMemberResponse
+from app.schemas.room import RoomCreate, RoomResponse, RoomUpdate, RoomMemberResponse, RoomInviteCreate, RoomInviteResponse
 from app.services.room_service import RoomService, RoomServiceError
 from app.services.chat_record_service import ChatRecordService
 from app.core.security import get_current_active_user
@@ -32,6 +32,12 @@ def list_rooms(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
                db: Session = Depends(get_db),
                current_user: User = Depends(get_current_active_user)):
     return RoomService.list_rooms(db, skip=skip, limit=limit)
+
+
+@router.get("/invites", response_model=List[RoomInviteResponse])
+def list_my_invites(db: Session = Depends(get_db),
+                    current_user: User = Depends(get_current_active_user)):
+    return RoomService.list_invites(db, current_user)
 
 
 @router.post("", response_model=RoomResponse, status_code=status.HTTP_201_CREATED)
@@ -79,6 +85,36 @@ def join_room(room_id: int, db: Session = Depends(get_db),
     except RoomServiceError as e:
         _raise_room_error(e)
     return {"message": "加入成功"}
+
+
+@router.post("/{room_id}/invites", response_model=RoomInviteResponse, status_code=status.HTTP_201_CREATED)
+def invite_room_member(room_id: int, data: RoomInviteCreate,
+                       db: Session = Depends(get_db),
+                       current_user: User = Depends(get_current_active_user)):
+    try:
+        return RoomService.invite_member(db, room_id, data.invitee_id, current_user)
+    except RoomServiceError as e:
+        _raise_room_error(e)
+
+
+@router.post("/invites/{invite_id}/accept", response_model=dict)
+def accept_room_invite(invite_id: int, db: Session = Depends(get_db),
+                       current_user: User = Depends(get_current_active_user)):
+    try:
+        RoomService.accept_invite(db, invite_id, current_user)
+    except RoomServiceError as e:
+        _raise_room_error(e)
+    return {"message": "已加入聊天室"}
+
+
+@router.post("/invites/{invite_id}/reject", response_model=dict)
+def reject_room_invite(invite_id: int, db: Session = Depends(get_db),
+                       current_user: User = Depends(get_current_active_user)):
+    try:
+        RoomService.reject_invite(db, invite_id, current_user)
+    except RoomServiceError as e:
+        _raise_room_error(e)
+    return {"message": "已拒绝邀请"}
 
 
 @router.post("/{room_id}/leave", response_model=dict)

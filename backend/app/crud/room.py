@@ -15,7 +15,13 @@ def get_room(db: Session, room_id: int) -> Optional[Room]:
 
 
 def get_rooms(db: Session, skip: int = 0, limit: int = 50) -> List[Room]:
-    return db.query(Room).filter(Room.is_active.is_(True)).offset(skip).limit(limit).all()
+    return (
+        db.query(Room)
+        .filter(Room.is_active.is_(True), Room.type != "private")
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
 
 
 def count_rooms(db: Session, active_only: bool = True) -> int:

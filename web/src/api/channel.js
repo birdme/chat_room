@@ -21,5 +21,17 @@ export const channelApi = {
   },
   delete(id) {
     return request.delete('/rooms/' + id)
+  },
+  listInvites() {
+    return request.get('/rooms/invites')
+  },
+  inviteMember(roomId, inviteeId) {
+    return request.post(`/rooms/${roomId}/invites`, { invitee_id: inviteeId })
+  },
+  acceptInvite(inviteId) {
+    return request.post(`/rooms/invites/${inviteId}/accept`)
+  },
+  rejectInvite(inviteId) {
+    return request.post(`/rooms/invites/${inviteId}/reject`)
   }
 }

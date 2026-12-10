@@ -12,8 +12,12 @@ from app.crud import (
 )
 from app.models.room import Room
 from app.models.user import User
-from app.schemas.room import RoomCreate, RoomUpdate, RoomResponse, RoomMemberResponse
+from app.schemas.room import RoomCreate, RoomUpdate, RoomResponse, RoomMemberResponse, RoomInviteResponse
 from app.core.config import settings
+from app.crud.room_invite import (
+    create_or_update_invite, get_invite, get_user_invites, update_invite_status,
+)
+from app.models.room_invite import RoomInviteStatus
 
 
 class RoomServiceError(Exception):
@@ -81,10 +85,58 @@ class RoomService:
         room = get_room(db, room_id)
         if not room or not room.is_active:
             raise RoomServiceError("聊天室不存在或已关闭", "ROOM_002")
+        if room.type == "private" and room.owner_id != user.id and user.role != "admin":
+            raise RoomServiceError("不公开聊天室仅能通过邀请加入", "ROOM_003")
         member_count = get_room_member_count(db, room_id)
         if member_count >= room.max_members:
             raise RoomServiceError("聊天室人数已满", "ROOM_004")
         return add_member_to_room(db, room_id, user.id)
+
+    @staticmethod
+    def invite_member(db: Session, room_id: int, invitee_id: int, operator: User) -> RoomInviteResponse:
+        room = get_room(db, room_id)
+        if not room or not room.is_active:
+            raise RoomServiceError("聊天室不存在或已关闭", "ROOM_002")
+        if room.owner_id != operator.id and operator.role != "admin":
+            raise RoomServiceError("只有创建者可以邀请成员", "ROOM_003")
+        target = get_user(db, invitee_id)
+        if not target:
+            raise RoomServiceError("用户不存在", "ROOM_006")
+        if is_room_member(db, room_id, invitee_id):
+            raise RoomServiceError("用户已是聊天室成员", "ROOM_007")
+        invite = create_or_update_invite(db, room_id, operator.id, invitee_id)
+        return RoomService._to_invite_response(invite)
+
+    @staticmethod
+    def list_invites(db: Session, user: User) -> List[RoomInviteResponse]:
+        invites = get_user_invites(db, user.id)
+        return [RoomService._to_invite_response(i) for i in invites]
+
+    @staticmethod
+    def accept_invite(db: Session, invite_id: int, user: User) -> bool:
+        invite = get_invite(db, invite_id)
+        if not invite or invite.invitee_id != user.id:
+            raise RoomServiceError("邀请不存在或无权操作", "ROOM_008")
+        if invite.status != RoomInviteStatus.PENDING:
+            raise RoomServiceError("邀请已处理", "ROOM_009")
+        room = get_room(db, invite.room_id)
+        if not room or not room.is_active:
+            raise RoomServiceError("聊天室不存在或已关闭", "ROOM_002")
+        if get_room_member_count(db, room.id) >= room.max_members:
+            raise RoomServiceError("聊天室人数已满", "ROOM_004")
+        add_member_to_room(db, room.id, user.id)
+        update_invite_status(db, invite.id, RoomInviteStatus.ACCEPTED)
+        return True
+
+    @staticmethod
+    def reject_invite(db: Session, invite_id: int, user: User) -> bool:
+        invite = get_invite(db, invite_id)
+        if not invite or invite.invitee_id != user.id:
+            raise RoomServiceError("邀请不存在或无权操作", "ROOM_008")
+        if invite.status != RoomInviteStatus.PENDING:
+            raise RoomServiceError("邀请已处理", "ROOM_009")
+        update_invite_status(db, invite.id, RoomInviteStatus.REJECTED)
+        return True
 
     @staticmethod
     def leave_room(db: Session, room_id: int, user: User) -> bool:
@@ -134,6 +186,18 @@ class RoomService:
         resp = RoomResponse.model_validate(room)
         resp.member_count = member_count
         return resp
+
+    @staticmethod
+    def _to_invite_response(invite) -> RoomInviteResponse:
+        return RoomInviteResponse(
+            id=invite.id,
+            room_id=invite.room_id,
+            inviter_id=invite.inviter_id,
+            invitee_id=invite.invitee_id,
+            status=invite.status,
+            room_name=invite.room.name if invite.room else "",
+            inviter_name=invite.inviter.nickname or invite.inviter.username if invite.inviter else "",
+        )
 
     @staticmethod
     def _batch_to_response(db: Session, rooms: List[Room]) -> List[RoomResponse]:

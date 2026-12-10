@@ -75,7 +75,16 @@
       <div v-if="activePanel === 'users'" class="sidebar-panel">
         <div class="panel-header">
           <span>在线会话</span>
-          <span class="panel-count">{{ online_users.length }}</span>
+          <span class="panel-count">
+            {{ online_users.length }}
+            <el-badge
+              v-if="room_invites.length"
+              :value="room_invites.length"
+              class="invite-badge"
+            >
+              <el-button size="small" @click="showInviteDialog = true">邀请</el-button>
+            </el-badge>
+          </span>
         </div>
         <div class="user-list">
           <div
@@ -155,11 +164,29 @@
         <el-form-item label="描述">
           <el-input v-model="create_form.description" type="textarea" :rows="3" placeholder="选填" />
         </el-form-item>
+        <el-form-item label="可见性">
+          <el-radio-group v-model="create_form.type">
+            <el-radio value="group">公开</el-radio>
+            <el-radio value="private">不公开</el-radio>
+          </el-radio-group>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="showCreateRoom = false">取消</el-button>
         <el-button type="primary" @click="handleCreateRoom">确定</el-button>
       </template>
+    </el-dialog>
+
+    <!-- 聊天室邀请列表 -->
+    <el-dialog v-model="showInviteDialog" title="聊天室邀请" width="400px">
+      <div v-for="invite in room_invites" :key="invite.id" class="invite-item">
+        <span>{{ invite.inviter_name }} 邀请你加入 {{ invite.room_name }}</span>
+        <div class="invite-actions">
+          <el-button size="small" type="primary" @click="handleAcceptInvite(invite)">同意</el-button>
+          <el-button size="small" @click="handleRejectInvite(invite)">拒绝</el-button>
+        </div>
+      </div>
+      <div v-if="!room_invites.length" class="empty-hint">暂无聊天室邀请</div>
     </el-dialog>
   </el-container>
 </template>
@@ -201,7 +228,9 @@ const isMobile = ref(window.innerWidth <= 768)
 const online_users = ref([])
 const channels = ref([])
 const showCreateRoom = ref(false)
-const create_form = ref({ name: '', description: '' })
+const showInviteDialog = ref(false)
+const room_invites = ref([])
+const create_form = ref({ name: '', description: '', type: 'group' })
 
 const avatar_colors = ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#909399', '#9254de', '#36a3f7']
 
@@ -215,6 +244,36 @@ const fetchChannels = async () => {
     channels.value = res || []
   } catch (err) {
     // ignore
+  }
+}
+
+const fetchRoomInvites = async () => {
+  try {
+    const res = await channelApi.listInvites()
+    room_invites.value = res || []
+  } catch {
+    room_invites.value = []
+  }
+}
+
+const handleAcceptInvite = async (invite) => {
+  try {
+    await channelApi.acceptInvite(invite.id)
+    ElMessage.success('已加入聊天室')
+    await fetchRoomInvites()
+    await fetchChannels()
+  } catch (err) {
+    ElMessage.error(err.message || '加入失败')
+  }
+}
+
+const handleRejectInvite = async (invite) => {
+  try {
+    await channelApi.rejectInvite(invite.id)
+    ElMessage.success('已拒绝邀请')
+    await fetchRoomInvites()
+  } catch (err) {
+    ElMessage.error(err.message || '操作失败')
   }
 }
 
@@ -240,7 +299,7 @@ const handleCreateRoom = async () => {
     await channelApi.create(create_form.value)
     ElMessage.success('创建成功')
     showCreateRoom.value = false
-    create_form.value = { name: '', description: '' }
+    create_form.value = { name: '', description: '', type: 'group' }
     await fetchChannels()
   } catch (err) {
     ElMessage.error(err.message || '创建失败')
@@ -274,6 +333,7 @@ onMounted(() => {
   }, { immediate: true })
   fetchChannels()
   fetchOnlineUsers()
+  fetchRoomInvites()
   // 每 15 秒刷新在线用户
   timer = setInterval(fetchOnlineUsers, 15000)
   // 初始根据路由状态选择 Tab
@@ -587,6 +647,17 @@ watch(
   font-size: 12px;
   color: #909399;
   margin-top: 2px;
+}
+.invite-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid #ebeef5;
+}
+.invite-actions {
+  display: flex;
+  gap: 8px;
 }
 .empty-hint {
   text-align: center;

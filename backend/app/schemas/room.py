@@ -17,6 +17,22 @@ class RoomUpdate(BaseModel):
     is_active: Optional[bool] = None
 
 
+class RoomInviteCreate(BaseModel):
+    invitee_id: int = Field(..., gt=0)
+
+
+class RoomInviteResponse(BaseModel):
+    id: int
+    room_id: int
+    inviter_id: int
+    invitee_id: int
+    status: str
+    room_name: str = ""
+    inviter_name: str = ""
+
+    model_config = {"from_attributes": True}
+
+
 class RoomMemberResponse(BaseModel):
     id: int
     username: str
