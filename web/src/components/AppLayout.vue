@@ -75,6 +75,10 @@
       <div v-if="activePanel === 'users'" class="sidebar-panel">
         <div class="panel-header">
           <span>在线会话</span>
+          <el-select v-model="user_display_mode" size="small" class="user-display-select">
+            <el-option label="昵称" value="nickname" />
+            <el-option label="邮箱" value="username" />
+          </el-select>
           <span class="panel-count">
             {{ online_users.length }}
             <el-badge
@@ -95,14 +99,14 @@
             @click="enterUserChat(item)"
           >
             <div class="user-avatar" :style="{ background: avatarColor(item.user_id) }">
-              {{ (item.nickname || '?')[0] }}
+              {{ (display_name(item) || '?')[0] }}
             </div>
             <div class="user-detail">
               <span class="user-status" :class="item.is_online ? 'online' : 'offline'">
                 ●
               </span>
               <el-badge :value="unreadStore.get_unread('private_' + item.user_id)" :hidden="!unreadStore.get_unread('private_' + item.user_id)">
-                <span class="user-name">{{ item.nickname || item.username }}</span>
+                <span class="user-name">{{ display_name(item) }}</span>
               </el-badge>
               <span class="user-terminal" v-if="item.is_online">
                 [{{ item.terminal_type }} {{ item.ip }}]
@@ -223,6 +227,7 @@ const hidden_room_unread = computed(() =>
 )
 
 const activePanel = ref('users')
+const user_display_mode = ref(localStorage.getItem('user_display_mode') || 'nickname')
 const sidebarHidden = ref(window.innerWidth <= 768)
 const isMobile = ref(window.innerWidth <= 768)
 const online_users = ref([])
@@ -237,6 +242,15 @@ const avatar_colors = ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#909399', '#
 const avatarColor = (id) => {
   return avatar_colors[id % avatar_colors.length]
 }
+
+const display_name = (user) => {
+  if (user_display_mode.value === 'username') return user.username
+  return user.nickname || user.username
+}
+
+watch(user_display_mode, (mode) => {
+  localStorage.setItem('user_display_mode', mode)
+})
 
 const fetchChannels = async () => {
   try {
@@ -557,6 +571,10 @@ watch(
   padding: 8px 16px;
   font-size: 14px;
   color: #606266;
+}
+.user-display-select {
+  width: 86px;
+  margin-left: 8px;
 }
 .panel-count {
   color: #909399;

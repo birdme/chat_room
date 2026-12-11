@@ -10,8 +10,8 @@
         size="large"
         @submit.prevent="handleRegister"
       >
-        <el-form-item label="用户名" prop="username">
-          <el-input v-model="form.username" placeholder="2-20个字符" />
+        <el-form-item label="邮箱" prop="username">
+          <el-input v-model="form.username" type="email" placeholder="请输入邮箱账号" />
         </el-form-item>
         <el-form-item label="密码" prop="password">
           <el-input
@@ -30,7 +30,7 @@
           />
         </el-form-item>
         <el-form-item label="昵称" prop="nickname">
-          <el-input v-model="form.nickname" placeholder="选填，1-30个字符" />
+          <el-input v-model="form.nickname" placeholder="选填，默认使用邮箱@前内容" />
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="loading" native-type="submit" style="width: 100%">
@@ -65,6 +65,16 @@ const form = reactive({
   nickname: ''
 })
 
+const validate_email = (rule, value, callback) => {
+  if (!value) {
+    callback(new Error('请输入邮箱'))
+  } else if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value)) {
+    callback(new Error('请输入有效邮箱'))
+  } else {
+    callback()
+  }
+}
+
 const validateConfirm = (rule, value, callback) => {
   if (value !== form.password) {
     callback(new Error('两次密码输入不一致'))
@@ -75,8 +85,8 @@ const validateConfirm = (rule, value, callback) => {
 
 const rules = {
   username: [
-    { required: true, message: '请输入用户名', trigger: 'blur' },
-    { min: 3, max: 50, message: '长度在 3 到 50 个字符', trigger: 'blur' }
+    { required: true, message: '请输入邮箱', trigger: 'blur' },
+    { validator: validate_email, trigger: 'blur' }
   ],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
@@ -101,6 +111,7 @@ const handleRegister = async () => {
     const res = await userStore.register({
       username: form.username,
       password: form.password,
+      email: form.username,
       nickname: form.nickname || undefined
     })
     if (res) {

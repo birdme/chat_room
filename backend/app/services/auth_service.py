@@ -55,15 +55,16 @@ class AuthService:
     @staticmethod
     def register(db: Session, data: UserCreate,
                  client_info: Optional[dict] = None) -> AuthResult:
+        email = data.email or data.username
         existing = get_user_by_username(db, data.username)
         if existing:
-            return AuthResult(success=False, message="用户名已存在", error_code="AUTH_001")
-        if data.email:
-            if get_user_by_email(db, data.email):
-                return AuthResult(success=False, message="邮箱已被注册", error_code="AUTH_001")
+            return AuthResult(success=False, message="邮箱已被注册", error_code="AUTH_001")
+        if email and get_user_by_email(db, email):
+            return AuthResult(success=False, message="邮箱已被注册", error_code="AUTH_001")
+        nickname = data.nickname or email.split("@", 1)[0]
         try:
             user = create_user(db, username=data.username, password=data.password,
-                               nickname=data.nickname or data.username, email=data.email or "",
+                               nickname=nickname, email=email or "",
                                avatar=data.avatar or "")
         except Exception as e:
             return AuthResult(success=False, message=f"注册失败: {str(e)}", error_code="AUTH_001")
