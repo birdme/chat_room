@@ -55,6 +55,18 @@ def get_current_user(token: Optional[str] = Depends(oauth2_scheme), db: Session 
     return user
 
 
+def get_current_session_id(token: Optional[str] = Depends(oauth2_scheme)) -> Optional[str]:
+    """从 JWT 提取当前终端的登录会话 ID（多终端身份标识的一部分）"""
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        session_id = payload.get("session_id")
+        return str(session_id) if session_id is not None else None
+    except JWTError:
+        return None
+
+
 def get_current_active_user(current_user: Optional[User] = Depends(get_current_user)) -> User:
     if current_user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="未登录或令牌已过期", headers={"WWW-Authenticate": "Bearer"})

@@ -85,11 +85,15 @@ def update_last_login(db: Session, user_id: int) -> Optional[User]:
 
 def authenticate_user(db: Session, username: Optional[str] = None,
                       email: Optional[str] = None, password: str = "") -> Optional[User]:
-    """根据 username 或 email 认证用户"""
-    if email:
-        user = get_user_by_email(db, email)
-    else:
-        user = get_user_by_username(db, username) if username else None
+    """仅按邮箱认证用户；username 不作为登录标识。"""
+    # username 仅保留在签名中以避免调用方编译期报错；
+    # 身份判定完全由 email 决定，不使用 username 查找。
+    if not email:
+        return None
+    user = get_user_by_email(db, email)
+    if username and user and user.username != username:
+        # 防御性校验：即使调用方误传 username，也不能绕过邮箱身份。
+        return None
     if not user or not user.is_active:
         return None
     if not verify_password(password, user.password_hash):

@@ -143,3 +143,9 @@
 - 新增 `/ws/notifications` 全局 WebSocket 通道（登录后常连）
 - 新增 `notification_service.py`，向相关用户推送 `new_message_notification`
 - 前端新增 `useGlobalNotifications()`，自动累加未读计数（房间/私聊）
+
+### 2026-12-11 — 多终端会话与会话列表
+- 登录会话不再按用户去重，侧边栏在线用户按用户聚合并支持展开终端详情
+- 他人终端 IP 自动脱敏，本人可查看完整终端信息
+- JWT 内保留终端 `session_id`；单终端退出只失效该终端，不再踢下同账号其他终端
+- WebSocket 记录终端会话，只有该用户全部连接断开后才更新登录会话离线状态

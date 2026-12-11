@@ -8,8 +8,8 @@ export const useUserStore = defineStore('user', () => {
 
   const is_logged_in = computed(() => !!token.value)
 
-  async function login(username, password) {
-    const res = await authApi.login({ username, password })
+  async function login(email, password) {
+    const res = await authApi.login({ email, password })
     const data = res
     token.value = data.access_token
     current_user.value = data.user

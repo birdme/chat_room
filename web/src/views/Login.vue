@@ -10,8 +10,8 @@
         size="large"
         @submit.prevent="handleLogin"
       >
-        <el-form-item label="用户名" prop="username">
-          <el-input v-model="form.username" placeholder="请输入用户名" />
+        <el-form-item label="邮箱" prop="email">
+          <el-input v-model="form.email" placeholder="请输入邮箱账号" />
         </el-form-item>
         <el-form-item label="密码" prop="password">
           <el-input
@@ -48,14 +48,14 @@ const formRef = ref(null)
 const loading = ref(false)
 
 const form = reactive({
-  username: '',
+  email: '',
   password: ''
 })
 
 const rules = {
-  username: [
-    { required: true, message: '请输入用户名', trigger: 'blur' },
-    { min: 3, max: 50, message: '长度在 3 到 50 个字符', trigger: 'blur' }
+  email: [
+    { required: true, message: '请输入邮箱', trigger: 'blur' },
+    { type: 'email', message: '请输入有效邮箱', trigger: 'blur' }
   ],
   password: [
     { required: true, message: '请输入密码', trigger: 'blur' },
@@ -70,7 +70,7 @@ const handleLogin = async () => {
 
   loading.value = true
   try {
-    const res = await userStore.login(form.username, form.password)
+    const res = await userStore.login(form.email, form.password)
     if (res) {
       ElMessage.success('登录成功')
       router.push('/')

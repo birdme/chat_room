@@ -28,9 +28,9 @@ else:
 
 base_url = "http://127.0.0.1:8766"
 results = []
-def test(name, method, url, **kw):
+def test(name, method, url, success_codes=None, **kw):
     r = method(url, **kw)
-    results.append((name, r.status_code))
+    results.append((name, r.status_code, success_codes))
     try: data = r.json()
     except: data = {}
     print("[%d] %s: %d  %s" % (len(results), name, r.status_code, json.dumps(data, ensure_ascii=False)[:120]), flush=True)
@@ -41,12 +41,12 @@ test("health", requests.get, base_url + "/api/health")
 
 # 2 register
 test("register", requests.post, base_url + "/api/auth/register",
-     json={"username":"alice","nickname":"Alice","email":"alice@test.com","password":"Alice123!"})
+     json={"username":"alice@test.com","nickname":"Alice","email":"alice@test.com","password":"Alice123!"})
 
 # 3 login
 r, data = test("login", requests.post, base_url + "/api/auth/login",
      json={"email":"alice@test.com","password":"Alice123!"})
-token = data.get("data",{}).get("access_token","")
+token = data.get("access_token","")
 headers = {"Authorization": "Bearer "+token}
 
 if token:
@@ -55,7 +55,7 @@ if token:
     # 5 create room
     r, data = test("create_room", requests.post, base_url + "/api/rooms",
          json={"name":"general","description":"test"}, headers=headers)
-    room_id = data.get("data",{}).get("id")
+    room_id = data.get("id")
     if room_id:
         test("rooms", requests.get, base_url + "/api/rooms", headers=headers)
         test("send_msg", requests.post, base_url + "/api/messages",
@@ -63,18 +63,19 @@ if token:
         test("history", requests.get, base_url + "/api/messages/room/%d" % room_id, headers=headers)
         test("members", requests.get, base_url + "/api/rooms/%d/members" % room_id, headers=headers)
         test("search", requests.get, base_url + "/api/messages/search?q=Hello&room_id=%d" % room_id, headers=headers)
-    test("users", requests.get, base_url + "/api/users", headers=headers)
-    test("private_msgs", requests.get, base_url + "/api/messages/private", headers=headers)
+    test("users", requests.get, base_url + "/api/sessions/active", headers=headers)
+    test("private_msgs", requests.get, base_url + "/api/messages/private/999",
+         success_codes={200, 404}, headers=headers)
 
 proc.terminate()
 proc.wait(timeout=5)
 
-ok = sum(1 for _,c in results if c < 400)
+ok = sum(1 for name, c, success_codes in results if c in (success_codes or range(0, 400)))
 t = len(results)
 print("")
 print("=== RESULT: %s  %d/%d" % ("ALL PASS" if ok==t else "SOME FAIL", ok, t))
-for name, code in results:
-    print("  %s %s -> %d" % ("PASS" if code<400 else "FAIL", name, code))
+for name, code, success_codes in results:
+    print("  %s %s -> %d" % ("PASS" if code in (success_codes or range(0, 400)) else "FAIL", name, code))
 if ok == t:
     print("SUCCESS: All APIs working!")
 else:

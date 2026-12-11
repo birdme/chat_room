@@ -57,8 +57,11 @@
 **经常把 12 空格压成 1~8 个**，于是报 `Failed to find expected lines` —— 不是工具坏了，
 是上下文没对上（代理日志能证明发出去的就是错缩进）。
 
-所以**缩进敏感的位置**（`backend\app\services\*`、`backend\app\api\*` 里的嵌套调用），
-不要用 `*** Update File:` 逐行改，按这个顺序选：
+> 2026-12-11 更新：`deepseek-v4.1-flash-1017` 与 `glm-5.3`（百炼 MaaS）实测都能正确处理
+> 12 空格缩进的 `*** Update File:`，**Update File 已解除限制**，可以直接用。
+> 下面只是失败后的兜底顺序。
+
+如果确实遇到缩进不匹配，按这个顺序换招：
 
 1. **首选：`exec_command` + python 精确字符串替换**（最可靠）：
    ```python

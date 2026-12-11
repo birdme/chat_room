@@ -21,3 +21,4 @@
 
 - `websocket_notifications.md` — 全局通知通道与未读角标测试
 - `room_invite.md` — 聊天室公开性与邀请机制测试
+- `auth_and_room_display.md` — 邮箱注册、用户显示模式与房间列表计数测试

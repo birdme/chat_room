@@ -93,9 +93,9 @@
         <div class="user-list">
           <div
             v-for="item in online_users"
-            :key="`${item.user_id}-${item.ip}`"
+            :key="item.user_id"
             class="user-item"
-            :class="{ active: route.path === `/chat/${item.user_id}` }"
+            :class="{ active: route.path === `/private/${item.user_id}` }"
             @click="enterUserChat(item)"
           >
             <div class="user-avatar" :style="{ background: avatarColor(item.user_id) }">
@@ -108,9 +108,35 @@
               <el-badge :value="unreadStore.get_unread('private_' + item.user_id)" :hidden="!unreadStore.get_unread('private_' + item.user_id)">
                 <span class="user-name">{{ display_name(item) }}</span>
               </el-badge>
-              <span class="user-terminal" v-if="item.is_online">
-                [{{ item.terminal_type }} {{ item.ip }}]
-              </span>
+              <button
+                class="user-terminal terminal-toggle"
+                type="button"
+                title="展开/折叠终端详情"
+                @click.stop="toggleUserTerminals(item)"
+              >
+                {{ item.terminal_count }} 个终端
+                <i
+                  class="terminal-arrow"
+                  :class="{ expanded: expanded_user_ids.has(item.user_id) }"
+                >▾</i>
+              </button>
+            </div>
+            <div v-if="expanded_user_ids.has(item.user_id)" class="terminal-list">
+              <div v-if="user_terminals[item.user_id]?.loading" class="terminal-item">
+                终端加载中...
+              </div>
+              <template v-else-if="user_terminals[item.user_id]?.items?.length">
+                <div
+                  v-for="terminal in user_terminals[item.user_id].items"
+                  :key="terminal.session_id || `${terminal.terminal_type}-${terminal.ip}-${terminal.connected_at}`"
+                  class="terminal-item"
+                >
+                  [{{ terminal.terminal_type }} {{ terminal.ip }}]
+                </div>
+              </template>
+              <div v-else class="terminal-item">
+                暂无活跃终端
+              </div>
             </div>
           </div>
           <div v-if="!online_users.length" class="empty-hint">
@@ -206,6 +232,7 @@
 </template>
 
 <script setup>
+// 使用 Set 保证 Vue 3 响应式追踪 expanded_user_ids 的替换更新
 import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -241,6 +268,8 @@ const user_display_mode = ref(localStorage.getItem('user_display_mode') || 'nick
 const sidebarHidden = ref(window.innerWidth <= 768)
 const isMobile = ref(window.innerWidth <= 768)
 const online_users = ref([])
+const user_terminals = ref({})
+const expanded_user_ids = ref(new Set())
 const channels = ref([])
 const showCreateRoom = ref(false)
 const showInviteDialog = ref(false)
@@ -312,6 +341,37 @@ const fetchOnlineUsers = async () => {
 
 const enterUserChat = (user) => {
   router.push(`/private/${user.user_id}`)
+}
+
+const toggleUserTerminals = async (user) => {
+  if (!expanded_user_ids.value.has(user.user_id)) {
+    const next_ids = new Set(expanded_user_ids.value)
+    next_ids.add(user.user_id)
+    expanded_user_ids.value = next_ids
+
+    if (!user_terminals.value[user.user_id]) {
+      user_terminals.value = {
+        ...user_terminals.value,
+        [user.user_id]: { loading: true, items: [] },
+      }
+      try {
+        const res = await request.get(`/sessions/active/${user.user_id}/terminals`)
+        user_terminals.value = {
+          ...user_terminals.value,
+          [user.user_id]: { loading: false, items: res || [] },
+        }
+      } catch {
+        user_terminals.value = {
+          ...user_terminals.value,
+          [user.user_id]: { loading: false, items: [] },
+        }
+      }
+    }
+  } else {
+    const next_ids = new Set(expanded_user_ids.value)
+    next_ids.delete(user.user_id)
+    expanded_user_ids.value = next_ids
+  }
 }
 
 const handleCreateRoom = async () => {
@@ -664,10 +724,39 @@ watch(
 .user-terminal {
   font-size: 12px;
   color: #909399;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  line-height: inherit;
   margin-top: 2px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.terminal-list {
+  width: 100%;
+  padding-left: 46px;
+  padding-right: 16px;
+  margin-top: 2px;
+}
+.terminal-item {
+  font-size: 12px;
+  color: #606266;
+  line-height: 20px;
+  padding: 2px 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.terminal-arrow {
+  display: inline-block;
+  font-size: 10px;
+  margin-left: 2px;
+  transition: transform 0.2s ease;
+}
+.terminal-arrow.expanded {
+  transform: rotate(180deg);
 }
 .room-item {
   display: flex;

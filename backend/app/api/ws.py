@@ -116,6 +116,7 @@ async def _handle_notification_connection(
         username=user.username,
         nickname=user.nickname,
         client_info={"ip": websocket.client.host if websocket.client else "unknown"},
+        session_id=payload.get("session_id"),
     )
 
     await manager.send_personal_message(
@@ -138,6 +139,7 @@ async def _handle_notification_connection(
         logger.error(f"通知通道错误 (user={user_id}): {e}", exc_info=True)
     finally:
         manager.disconnect(user_id, conn_id=id(websocket))
+        # 通知通道不承载具体聊天页面状态，断开时不能将登录会话置为离线。
 
 
 async def _handle_ws_connection(
@@ -214,6 +216,7 @@ async def _handle_ws_connection(
         username=user.username,
         nickname=user.nickname,
         client_info={"ip": websocket.client.host if websocket.client else "unknown"},
+        session_id=session_id,
     )
 
     scope = {
@@ -251,9 +254,15 @@ async def _handle_ws_connection(
             private_chat_id=private_chat_id,
             conn_id=id(websocket),
         )
-        # 更新登录会话为失效
-        if session_id:
-            try:
-                update_session_active(db, session_id, is_active=False)
-            except Exception as e:
-                logger.warning(f"更新会话 {session_id} 失效失败: {e}")
+        # 房间/私聊连接断开时，若用户仍保持全局通知通道，则视为仍在线。
+        _set_session_offline_if_no_ws(db, session_id, user_id)
+
+
+def _set_session_offline_if_no_ws(db: Session, session_id: Optional[str], user_id: int) -> None:
+    """仅当用户所有 WebSocket 连接都断开时，才更新登录会话为离线"""
+    if not session_id or manager.has_notification_connection(user_id):
+        return
+    try:
+        update_session_active(db, session_id, is_active=False)
+    except Exception as e:
+        logger.warning(f"更新会话 {session_id} 失效失败: {e}")

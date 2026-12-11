@@ -76,7 +76,7 @@ class AuthService:
     def login(db: Session, data: UserLogin, client_info: Optional[dict] = None) -> AuthResult:
         user = authenticate_user(db, username=data.username, email=data.email, password=data.password)
         if not user:
-            return AuthResult(success=False, message="用户名/邮箱或密码错误", error_code="AUTH_002")
+            return AuthResult(success=False, message="邮箱或密码错误", error_code="AUTH_002")
         if not user.is_active:
             return AuthResult(success=False, message="账号已被禁用", error_code="AUTH_002")
         update_last_login(db, user.id)

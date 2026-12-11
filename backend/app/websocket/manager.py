@@ -29,6 +29,8 @@ class ConnectionManager:
         # 连接状态变化回调
         self._on_connect_callbacks: list[Callable] = []
         self._on_disconnect_callbacks: list[Callable] = []
+        # 保存用户的全局通知通道连接 ID
+        self.notification_connections: Dict[int, Set[int]] = {}
 
     def on_connect(self, callback: Callable):
         """注册连接建立回调"""
@@ -47,6 +49,7 @@ class ConnectionManager:
         username: str = "",
         nickname: str = "",
         client_info: Optional[dict] = None,
+        session_id: Optional[str] = None,
     ):
         """接受 WebSocket 连接并注册"""
         await websocket.accept()
@@ -60,11 +63,15 @@ class ConnectionManager:
             "username": username,
             "nickname": nickname,
             "client_info": client_info or {},
+            "session_id": session_id,
             "connected_at": datetime.now(timezone.utc).isoformat(),
         }
         if user_id not in self.active_connections:
             self.active_connections[user_id] = []
         self.active_connections[user_id].append(conn_info)
+
+        if room_id is None and private_chat_id is None:
+            self.notification_connections.setdefault(user_id, set()).add(id(websocket))
 
         if room_id is not None:
             if room_id not in self.room_connections:
@@ -132,6 +139,18 @@ class ConnectionManager:
         # 如果该用户没有更多连接，从 active_connections 移除
         if not conns:
             del self.active_connections[user_id]
+
+        is_notification_connection = (
+            room_id is None
+            and private_chat_id is None
+            and conn.get("room_id") is None
+            and conn.get("private_chat_id") is None
+        )
+        if is_notification_connection:
+            conn_id = conn.get("conn_id")
+            self.notification_connections.get(user_id, set()).discard(conn_id)
+            if not self.notification_connections.get(user_id, set()):
+                self.notification_connections.pop(user_id, None)
 
         # 使用传入的参数，如果未传则使用存储的值
         rid = room_id if room_id is not None else conn.get("room_id")
@@ -313,6 +332,10 @@ class ConnectionManager:
     def is_connected(self, user_id: int) -> bool:
         """检查用户是否在线"""
         return user_id in self.active_connections
+
+    def has_notification_connection(self, user_id: int) -> bool:
+        """检查用户是否仍保持全局通知通道"""
+        return bool(self.notification_connections.get(user_id))
 
     def get_room_connections(self, room_id: int) -> int:
         """获取房间在线人数"""

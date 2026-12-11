@@ -35,7 +35,7 @@ def create_login_session(
 
 
 def get_active_sessions(db: Session) -> List[LoginSession]:
-    """获取所有活跃会话"""
+    """获取所有活跃会话（保留每个用户全部终端）"""
     now = datetime.now(timezone.utc)
     # 先更新过期的会话
     expired = (
@@ -56,14 +56,7 @@ def get_active_sessions(db: Session) -> List[LoginSession]:
         .order_by(LoginSession.created_at.desc())
         .all()
     )
-    # 按 user_id 去重：同一用户保留最新的一条 session
-    seen = set()
-    deduped = []
-    for row in results:
-        if row.user_id not in seen:
-            seen.add(row.user_id)
-            deduped.append(row)
-    return deduped
+    return results
 
 
 def get_active_sessions_by_user(db: Session, user_id: int) -> List[LoginSession]:

@@ -1,6 +1,6 @@
 from typing import Optional, Any
 from datetime import datetime
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 
 class UserCreate(BaseModel):
@@ -24,9 +24,23 @@ class UserUpdate(BaseModel):
 
 class UserLogin(BaseModel):
     """用户登录请求"""
-    username: str
+    username: Optional[str] = Field(
+        None,
+        min_length=1,
+        max_length=100,
+        description="兼容字段，不参与登录查找；保持 API 可拒绝历史请求中的 username",
+        deprecated=True,
+    )
     password: str
-    email: Optional[str] = None
+    email: EmailStr = Field(..., max_length=100, description="登录邮箱")
+
+    @model_validator(mode="after")
+    def check_identifier(self):
+        if self.email is None:
+            raise ValueError("email 为必填")
+        if self.username is not None and self.username != self.email:
+            raise ValueError("username 与 email 不一致，请使用邮箱登录")
+        return self
 
 
 class UserResponse(BaseModel):

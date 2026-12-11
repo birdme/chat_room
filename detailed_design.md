@@ -68,8 +68,8 @@
 ## 2. 功能模块设计
 
 ### 2.1 用户模块 (Auth)
-- 用户注册（用户名+密码，可选邮箱/昵称/头像）
-- 用户登录（用户名或邮箱 + 密码）
+- 用户注册（邮箱+密码，可选昵称/头像；昵称为空时默认取邮箱 `@` 前内容）
+- 用户登录（仅邮箱 + 密码；`username` 不作为登录标识）
 - 获取/更新个人资料（GET/PUT /api/auth/me）
 - JWT 令牌认证（30 分钟过期）
 
@@ -77,8 +77,10 @@
 - 创建聊天室
 - 获取/修改聊天室信息
 - 加入/退出聊天室（join/leave）
+- 删除聊天室（仅创建者或管理员，软删除）
 - 成员列表查询
 - 最大成员数限制与成员数统计
+- 成员数与当前在线人数展示
 
 ### 2.3 私聊模块
 - 通过 WebSocket 建立/加入私聊会话
@@ -119,11 +121,11 @@
 | 字段名 | 类型 | 约束 | 说明 |
 |--------|------|------|------|
 | id | INTEGER | PRIMARY KEY AUTOINCREMENT | 用户ID |
-| username | VARCHAR(50) | UNIQUE NOT NULL | 用户名，注册必填 |
+| username | VARCHAR(50) | UNIQUE NOT NULL | 用户名（当前注册流程为邮箱） |
 | password_hash | TEXT | NOT NULL | 密码哈希 |
 | nickname | VARCHAR(50) | NOT NULL | 昵称 |
 | avatar | VARCHAR(255) | DEFAULT '' | 头像 URL |
-| email | VARCHAR(100) | DEFAULT '' | 邮箱（可选） |
+| email | VARCHAR(100) | DEFAULT '' | 邮箱（邮箱注册时与 username 一致，供后续验证码使用） |
 | role | VARCHAR(20) | DEFAULT 'user' | 角色（user/admin） |
 | is_active | BOOLEAN | DEFAULT TRUE | 是否活跃（禁用 = False） |
 | last_login | DATETIME | | 最后登录时间 |
@@ -234,7 +236,7 @@
 **说明**：
 - 登录成功后创建会话记录，`is_active` 默认 `True`，`expires_at` 默认 `now + ACCESS_TOKEN_EXPIRE_MINUTES` 分钟
 - 退出登录时 `is_active` 置为 `False`
-- WebSocket 连接断开时，同步根据 `session_id` 将对应会话置为 `False`
+- 房间/私聊 WebSocket 断开时，若该用户仍保持全局通知通道，会话仍视为活跃；所有 WebSocket 连接均断开后，根据 `session_id` 将对应会话置为 `False`
 - 查询活跃会话时，`expires_at` 已过期的会话自动视为不活跃
 - 同一用户可以有多个活跃会话（不同终端使用不同 `session_id`），互不影响
 
@@ -315,13 +317,18 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - 请求体: { username, password, nickname?, email?, avatar? }
 - 响应 (201): { access_token, expires_in, user: UserResponse }
 - 说明: 注册成功后直接返回 JWT Token
+- `username` 使用邮箱账号；前端同时提交 `email`
+- `email` 缺省时后端使用 `username`
+- `nickname` 缺省时后端取邮箱 `@` 前内容
+- 同一邮箱重复注册返回 400 `AUTH_001`
+- 邮箱验证码登录为后续扩展；当前 `email` 字段为其预留数据基础
 
 #### 5.1.2 登录
 - URL: POST /api/auth/login
 - 认证: 无需
-- 请求体: { username?, email?, password }
+- 请求体: { email, password, username? }
 - 响应: { access_token, expires_in, user: UserResponse }
-- 说明: 支持用户名或邮箱登录
+- 说明: 仅按 `email` 查找用户；兼容历史请求中的 `username`，但要求其与 `email` 一致，否则拒绝登录
 
 #### 5.1.3 获取当前用户
 - URL: GET /api/auth/me
@@ -341,6 +348,8 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - 请求头: Authorization: Bearer {token}
 - 参数: skip?=0, limit?=50
 - 响应: [RoomResponse]
+- 响应字段包含 `member_count`（成员总数）和 `online_count`（当前连接房间 WebSocket 的在线人数）
+- 公开房间全员可见；不公开房间仅成员可见
 
 #### 5.2.2 创建聊天室
 - URL: POST /api/rooms
@@ -810,6 +819,8 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 | v2.5 | 2026-12-08 | **会话生命周期管理**：`expires_at` 过期判断、JWT 携带 `session_id`、WS 连接关联会话状态同步、退出登录失效会话 |
 | v2.6 | 2026-12-11 | **全局未读通知**：新增 `/ws/notifications` 常连通知通道、`new_message_notification` 推送、前端隐藏 Tab 角标提示 |
 | v2.7 | 2026-12-11 | **聊天室公开性与邀请机制**：公开房间自由加入；不公开房间仅创建者邀请、被邀请人同意后加入且仅成员可见；新增 `room_invites` 表与邀请 API |
+| v2.8 | 2026-12-11 | **邮箱注册与房间管理体验**：注册改为邮箱账号、昵称默认取邮箱前缀；用户列表支持昵称/邮箱显示切换；房间列表显示成员数/在线数；创建者可从侧边栏删除房间；创建后自动进入房间 |
+| v2.9 | 2026-12-11 | **登录身份收敛**：登录明确为邮箱唯一标识；`username` 仅作为兼容字段且必须与邮箱一致；前端登录表单改为提交 `email/password` |
 
 ## 12. 界面设计与交互说明
 
@@ -867,10 +878,10 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 
 | 字段 | 类型 | 验证规则 | 对应 API |
 |------|------|----------|----------|
-| 邮箱 | `input[type=email]` | 必填，`@chinaunicom.cn` 后缀 | `POST /api/auth/register` |
-| 用户名 | `input[type=text]` | 必填 | `POST /api/auth/register` |
+| 邮箱 | `input[type=email]` | 必填，邮箱格式 | `POST /api/auth/register` |
 | 密码 | `input[type=password]` | 必填，6-20位 | `POST /api/auth/register` |
 | 确认密码 | `input[type=password]` | 必填，与密码一致 | `POST /api/auth/register` |
+| 昵称 | `input[type=text]` | 选填；为空时默认取邮箱 `@` 前内容 | `POST /api/auth/register` |
 | 提交按钮 | `button[type=submit]` | — | — |
 
 ####12.2.4 交互流程
@@ -1022,9 +1033,11 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 └──────────────────────────┘
 ```
 
-- **列表标题**: "在线会话" + 当前活跃会话总数（右上角），按终端会话粒度展示
-- **用户项**: 头像（首字母，颜色随机）+ 用户名 + 在线/离线状态点 + `[终端类型 IP地址]`
-- **状态点**: `●` 绿色为在线，`○` 灰色为离线，右侧 `[终端类型 IP地址]` 标注终端和IP，同一用户不同IP即为不同物理设备
+- **列表标题**: "在线会话" + 当前活跃用户总数（右上角），按用户粒度展示
+- **显示模式**: 标题右侧提供下拉框，可在「昵称」和「邮箱」之间切换，选择保存到 localStorage
+- **用户项**: 头像（首字母，颜色随机）+ 昵称或邮箱 + 在线/离线状态点 + `N个终端`
+- **状态点**: `●` 绿色为在线，`○` 灰色为离线，右侧仅显示该用户当前活跃终端数
+- **终端详情**: 点击用户项后展开终端列表，显示 `[终端类型 IP地址]`；同一用户不同IP即为不同物理设备；再次点击折叠
 - **头像颜色**: 不同用户不同颜色（demo 中预设颜色序列：#409eff, #67c23a, #e6a23c, #909399）
 
 ####12.5.3 未读与隐藏面板提示
@@ -1043,7 +1056,8 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 
 | API | 用途 |
 |-----|------|
-| `GET /api/sessions/active` | 获取所有活跃会话列表（按会话粒度返回，含终端类型和IP） |
+| `GET /api/sessions/active` | 获取所有活跃用户列表（多终端只返回终端数） |
+| `GET /api/sessions/active/{user_id}/terminals` | 展开用户后获取该用户终端详情（终端类型和IP；他人IP脱敏） |
 | `GET /api/users/:id` | 获取指定用户信息 |
 | `GET /api/messages/private?user_id=:id` | 获取与该用户的私聊历史 |
 
@@ -1064,14 +1078,15 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 ┌──────────────────────────┐
 │  聊天室              [+]  │
 ├──────────────────────────┤
-│  💬 技术交流          5人 │
-│  💬 休闲娱乐          3人 │
-│  💬 项目讨论          8人 │
+│  💬 技术交流  5成员/2在线 │
+│  💬 休闲娱乐  3成员/1在线 🗑 │
+│  💬 项目讨论  8成员/0在线 │
 └──────────────────────────┘
 ```
 
 - **列表标题**: "聊天室" + 创建按钮（`+`）
-- **聊天室项**: 图标（💬）+ 聊天室名 + 成员数
+- **聊天室项**: 图标（💬）+ 聊天室名 + 成员数/在线数
+- **删除按钮**: 仅创建者可见，显示在房间项右侧；点击后弹确认框
 - **激活态**: 当前选中的聊天室有高亮背景
 
 ####12.6.2 交互流程
@@ -1079,6 +1094,8 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 1. 点击「聊天室」标签，切换到聊天室列表
 2. 点击聊天室 → 右侧切换为聊天室窗口（`#room-chat-panel`）
 3. 点击 `+` 按钮 → 弹出"创建聊天室"弹窗
+4. 创建成功 → 自动进入新聊天室并建立房间 WebSocket（在线数立即变为 1）
+5. 创建者点击删除按钮 → 确认后软删除房间；若当前正在该房间页面则返回首页
 
 ####12.6.2.1 未读与隐藏面板提示
 
@@ -1459,8 +1476,8 @@ start D:\chat_room\demo\index.html
 | 登录成功 | 创建 `login_sessions` 记录 | `is_active = True`，`expires_at = now + 30min`（与 Token 过期时间一致） |
 | 注册成功 | 创建 `login_sessions` 记录（注册即登录） | 同上 |
 | WebSocket 建立连接 | 从 JWT token 中获取 `session_id`，更新对应会话 `is_active = True` | 保证 WS 活跃时会话在线 |
-| WebSocket 断开 | 根据 `session_id` 将对应会话 `is_active = False` | 浏览器关闭/断网/正常退出都生效 |
-| 主动退出登录 | 将该用户所有活跃会话 `is_active = False`，并关闭 WebSocket 连接 | 调用 `POST /api/sessions/logout` |
+| WebSocket 断开 | 全局通知通道与业务 WebSocket 均断开后，根据 `session_id` 将对应会话 `is_active = False` | 避免房间页切换导致误下线 |
+| 主动退出登录 | 精确失效 JWT 中的当前 `session_id`，并仅关闭该终端的 WebSocket 连接 | 调用 `POST /api/sessions/logout`；无 `session_id` 时兼容旧逻辑退出全部终端 |
 | 查询活跃会话（`GET /api/sessions/active`） | 先检查 `expires_at`，已过期则自动置为 `False` | 防止 Token 过期但 WS 连接仍活跃的异常状态 |
 
 **JWT Token 与 Session 的关联：**
@@ -1629,7 +1646,7 @@ start D:\chat_room\demo\index.html
 #### 15.4.1 登录/注册页
 
 - 邮箱 + 密码登录（与 Web 端一致）
-- 注册页：邮箱 + 用户名 + 密码 + 确认密码
+- 注册页：邮箱 + 密码 + 确认密码 + 昵称（可选，与 Web 端一致）
 - 记住密码选项
 - 背景使用渐变色（同 Web 端风格：蓝色主题）
 

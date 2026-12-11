@@ -1,14 +1,18 @@
 """
 登录会话 API 路由
 """
-from typing import List
-from fastapi import APIRouter, Depends, Request
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.core.security import get_current_active_user
+from app.core.security import get_current_active_user, get_current_session_id
 from app.models.user import User
-from app.crud.login_session import get_active_sessions, deactivate_user_sessions
+from app.crud.login_session import (
+    get_active_sessions,
+    get_active_sessions_by_user,
+    deactivate_user_sessions,
+)
 from app.websocket.manager import manager
 
 router = APIRouter(prefix="/api/sessions", tags=["会话"])
@@ -21,30 +25,56 @@ def get_active_sessions_api(
     current_user: User = Depends(get_current_active_user),
 ):
     """
-    获取所有活跃会话列表（含终端类型、IP、用户信息）
-    按会话粒度返回，同一用户可返回多行（不同终端）
+    获取所有活跃会话列表（含用户信息与终端数）
+    默认按用户粒度返回；同一用户多个终端时，仅返回终端数。
+    展开用户后可按用户查询终端详情，终端信息包含类型和 IP。
     """
     sessions = get_active_sessions(db)
     result = []
     for s in sessions:
-        # 对自己（当前登录用户）的会话显示完整 IP，其他用户匿名化
-        if s.user_id == current_user.id:
-            display_ip = s.ip
-            display_session_id = s.session_id  # 自己可看到完整 session_id 用于调试
+        user = next((item for item in result if item["user_id"] == s.user_id), None)
+        if user is None:
+            user = {
+                "user_id": s.user_id,
+                "username": s.username,
+                "nickname": s.nickname,
+                "is_online": True,
+                "terminal_count": 1,
+            }
+            result.append(user)
         else:
-            display_ip = _mask_ip(s.ip)
-            display_session_id = ""
-        result.append({
-            "session_id": display_session_id,
+            user["terminal_count"] += 1
+    return result
+
+
+@router.get("/active/{user_id}/terminals")
+def get_user_terminals_api(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+):
+    """
+    获取指定用户的活跃终端详情。
+    每个终端包含类型和 IP；查看他人终端时 IP 脱敏。
+    """
+    sessions = get_active_sessions_by_user(db, user_id)
+    if not sessions:
+        raise HTTPException(status_code=404, detail="用户当前无活跃会话")
+
+    is_self = user_id == current_user.id
+    return [
+        {
+            "session_id": s.session_id if is_self else "",
             "user_id": s.user_id,
             "username": s.username,
             "nickname": s.nickname,
-            "ip": display_ip,
+            "ip": s.ip if is_self else _mask_ip(s.ip),
             "terminal_type": s.terminal_type,
             "is_online": s.is_active,
             "connected_at": s.created_at.isoformat() if s.created_at else None,
-        })
-    return result
+        }
+        for s in sessions
+    ]
 
 
 def _mask_ip(ip: str) -> str:
@@ -63,20 +93,27 @@ async def logout(
     request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
+    session_id: Optional[str] = Depends(get_current_session_id),
 ):
-    """退出登录，使当前用户的活跃会话失效"""
-    deactivate_user_sessions(db, current_user.id)
-    # 同时断开该用户的所有 WebSocket 连接
+    """退出当前终端；未携带 session_id 时保持旧行为退出全部终端"""
+    if session_id:
+        from app.crud.login_session import deactivate_session
+        deactivate_session(db, session_id)
+    else:
+        deactivate_user_sessions(db, current_user.id)
+    # 同时断开匹配的 WebSocket 连接
     # 异步关闭，避免阻塞 HTTP 响应
     import asyncio
     async def _close_user_connections():
-        conns = manager.active_connections.get(current_user.id, [])
+        conns = list(manager.active_connections.get(current_user.id, []))
         for conn in conns:
+            if session_id and conn.get("session_id") != session_id:
+                continue
             try:
                 await conn["ws"].close(code=1001, reason="用户已退出登录")
             except Exception:
                 pass
-        manager.active_connections.pop(current_user.id, None)
+            manager.disconnect(current_user.id, conn_id=conn.get("conn_id"))
     try:
         asyncio.create_task(_close_user_connections())
     except Exception:
