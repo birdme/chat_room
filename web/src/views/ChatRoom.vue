@@ -3,8 +3,8 @@
     <div class="chat-header">
       <el-button :icon="ArrowLeft" size="small" @click="goBack">返回</el-button>
       <h3>{{ channel_name }}</h3>
-      <el-tag v-if="online_count !== null" type="info" size="small" effect="plain">
-        {{ online_count }} 人在线
+      <el-tag type="info" size="small" effect="plain">
+        {{ members.length }} 成员 / {{ online_count ?? 0 }} 在线
       </el-tag>
       <div class="chat-actions">
         <el-button
@@ -506,6 +506,7 @@ const initRoom = async (roomId) => {
     room_detail.value = res
     channel_name.value = res?.name || channel_name.value
     is_room_owner.value = userStore.current_user?.id === res?.owner_id
+    await fetchMembers()
   } catch {
     // keep default
   }

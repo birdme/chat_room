@@ -298,8 +298,9 @@ class ConnectionManager:
                     # 广播更新
                     if rid is not None:
                         await self._broadcast_online_count(rid)
+                        nickname = conn.get("nickname") or f"用户{uid}"
                         await self.broadcast_system_message(
-                            f"用户 {uid} 已离线（心跳超时）",
+                            f"{nickname} 已离线（心跳超时）",
                             room_id=rid,
                         )
 
