@@ -18,6 +18,18 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url))
     }
   },
+  test: {
+    environment: 'jsdom',
+    globals: true,
+    css: false,
+    server: {
+      deps: {
+        inline: ['element-plus']
+      }
+    },
+    setupFiles: ['./tests/setup.js'],
+    include: ['tests/**/*.test.js']
+  },
   server: {
     port: 5173,
     host: true,

@@ -7,10 +7,11 @@ from sqlalchemy.orm import Session
 from app.crud import (
     get_room, get_rooms, create_room, update_room,
     add_member_to_room, remove_member_from_room,
-    get_room_members, get_user_rooms, is_room_member,
+    get_room_member_rows, get_user_rooms, is_room_member, is_room_admin,
+    get_room_member_role, set_room_member_role,
     get_user, get_room_member_count, get_room_member_counts,
 )
-from app.models.room import Room
+from app.models.room import Room, ROOM_ROLE_ADMIN, ROOM_ROLE_MEMBER
 from app.models.user import User
 from app.schemas.room import RoomCreate, RoomUpdate, RoomResponse, RoomMemberResponse, RoomInviteResponse
 from app.core.config import settings
@@ -32,8 +33,6 @@ class RoomService:
 
     @staticmethod
     def create(db: Session, data: RoomCreate, owner: User) -> RoomResponse:
-        if owner.role not in ("user", "admin"):
-            raise RoomServiceError("无权创建聊天室", "ROOM_001")
         room = create_room(db, name=data.name, description=data.description or "",
                            owner_id=owner.id, type=data.type or "group",
                            max_members=data.max_members or settings.DEFAULT_MAX_MEMBERS)
@@ -69,7 +68,7 @@ class RoomService:
         room = get_room(db, room_id)
         if not room:
             raise RoomServiceError("聊天室不存在", "ROOM_002")
-        if room.owner_id != user.id and user.role != "admin":
+        if not is_room_admin(db, room_id, user.id):
             raise RoomServiceError("无权修改此聊天室", "ROOM_003")
         kwargs = data.model_dump(exclude_unset=True)
         updated = update_room(db, room_id, **kwargs)
@@ -82,7 +81,7 @@ class RoomService:
         room = get_room(db, room_id)
         if not room:
             raise RoomServiceError("聊天室不存在", "ROOM_002")
-        if room.owner_id != user.id and user.role != "admin":
+        if not is_room_admin(db, room_id, user.id):
             raise RoomServiceError("无权删除此聊天室", "ROOM_003")
         return update_room(db, room_id, is_active=False) is not None
 
@@ -91,7 +90,7 @@ class RoomService:
         room = get_room(db, room_id)
         if not room or not room.is_active:
             raise RoomServiceError("聊天室不存在或已关闭", "ROOM_002")
-        if room.type == "private" and room.owner_id != user.id and user.role != "admin":
+        if room.type == "private" and not is_room_admin(db, room_id, user.id):
             raise RoomServiceError("不公开聊天室仅能通过邀请加入", "ROOM_003")
         member_count = get_room_member_count(db, room_id)
         if member_count >= room.max_members:
@@ -103,8 +102,8 @@ class RoomService:
         room = get_room(db, room_id)
         if not room or not room.is_active:
             raise RoomServiceError("聊天室不存在或已关闭", "ROOM_002")
-        if room.owner_id != operator.id and operator.role != "admin":
-            raise RoomServiceError("只有创建者可以邀请成员", "ROOM_003")
+        if not is_room_admin(db, room_id, operator.id):
+            raise RoomServiceError("只有群主或管理员可以邀请成员", "ROOM_003")
         target = get_user(db, invitee_id)
         if not target:
             raise RoomServiceError("用户不存在", "ROOM_006")
@@ -158,17 +157,16 @@ class RoomService:
         room = get_room(db, room_id)
         if not room:
             raise RoomServiceError("聊天室不存在", "ROOM_002")
-        if not is_room_member(db, room_id, user.id) and user.role != "admin":
+        if not is_room_member(db, room_id, user.id):
             raise RoomServiceError("你不是该聊天室成员", "ROOM_003")
-        members = get_room_members(db, room_id)
-        return [RoomMemberResponse.model_validate(m) for m in members]
+        return [RoomMemberResponse(**row) for row in get_room_member_rows(db, room_id)]
 
     @staticmethod
     def add_member(db: Session, room_id: int, user_id: int, operator: User) -> bool:
         room = get_room(db, room_id)
         if not room:
             raise RoomServiceError("聊天室不存在", "ROOM_002")
-        if room.owner_id != operator.id and operator.role != "admin":
+        if not is_room_admin(db, room_id, operator.id):
             raise RoomServiceError("无权添加成员", "ROOM_003")
         target = get_user(db, user_id)
         if not target:
@@ -180,11 +178,35 @@ class RoomService:
         room = get_room(db, room_id)
         if not room:
             raise RoomServiceError("聊天室不存在", "ROOM_002")
-        if room.owner_id != operator.id and operator.role != "admin":
+        if not is_room_admin(db, room_id, operator.id):
             raise RoomServiceError("无权移除成员", "ROOM_003")
         if room.owner_id == user_id:
             raise RoomServiceError("不能移除群主", "ROOM_005")
+        if get_room_member_role(db, room_id, operator.id) == ROOM_ROLE_ADMIN \
+                and get_room_member_role(db, room_id, user_id) == ROOM_ROLE_ADMIN:
+            raise RoomServiceError("管理员不能移除其他管理员", "ROOM_003")
         return remove_member_from_room(db, room_id, user_id)
+
+    @staticmethod
+    def set_member_role(db: Session, room_id: int, user_id: int,
+                        role: str, operator: User) -> RoomMemberResponse:
+        """仅群主可设置管理员；群主角色固定，不参与普通角色变更。"""
+        room = get_room(db, room_id)
+        if not room:
+            raise RoomServiceError("聊天室不存在", "ROOM_002")
+        if room.owner_id != operator.id:
+            raise RoomServiceError("只有群主可以设置管理员", "ROOM_003")
+        if user_id == room.owner_id:
+            raise RoomServiceError("不能修改群主角色", "ROOM_003")
+        if role not in (ROOM_ROLE_ADMIN, ROOM_ROLE_MEMBER):
+            raise RoomServiceError("无效的成员角色", "ROOM_010")
+        if not is_room_member(db, room_id, user_id):
+            raise RoomServiceError("该用户不在聊天室中", "ROOM_011")
+        set_room_member_role(db, room_id, user_id, role)
+        for row in get_room_member_rows(db, room_id):
+            if row["id"] == user_id:
+                return RoomMemberResponse(**row)
+        raise RoomServiceError("该用户不在聊天室中", "ROOM_011")
 
     @staticmethod
     def _to_response(db: Session, room: Room) -> RoomResponse:

@@ -13,7 +13,7 @@ from app.core.config import settings
 from app.database import init_db, SessionLocal
 from app.crud.login_session import sync_sessions_with_connections
 from app.websocket.manager import manager
-from app.api import auth_router, room_router, message_router, admin_router, ws_router, private_router, sessions_router
+from app.api import auth_router, room_router, message_router, ws_router, private_router, sessions_router
 from app.core.middleware import RequestLogMiddleware, RateLimitMiddleware, GlobalExceptionMiddleware
 from app.services.cleanup_service import CleanupService
 
@@ -121,7 +121,6 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(room_router)
     app.include_router(message_router)
-    app.include_router(admin_router)
     app.include_router(ws_router)
     app.include_router(private_router)
     app.include_router(sessions_router)

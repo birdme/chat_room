@@ -13,7 +13,6 @@ def _create_user(db, email="alice@example.com", password="password123"):
         nickname=email.split("@")[0],
         password_hash=hash_password(password),
         is_active=True,
-        role="user",
         last_login=datetime.now(timezone.utc).replace(tzinfo=None),
         created_at=datetime.now(timezone.utc).replace(tzinfo=None),
         updated_at=datetime.now(timezone.utc).replace(tzinfo=None),

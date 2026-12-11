@@ -8,18 +8,30 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas.room import RoomCreate, RoomResponse, RoomUpdate, RoomMemberResponse, RoomInviteCreate, RoomInviteResponse
+from app.schemas.room import (
+    RoomCreate, RoomResponse, RoomUpdate, RoomMemberResponse,
+    RoomInviteCreate, RoomInviteResponse, RoomMemberRoleUpdate,
+)
 from app.services.room_service import RoomService, RoomServiceError
 from app.services.chat_record_service import ChatRecordService
 from app.core.security import get_current_active_user
 from app.models.user import User
-from app.crud.room import get_room, is_room_member
+from app.crud.room import get_room, is_room_member, is_room_admin
 
 router = APIRouter(prefix="/api/rooms", tags=["聊天室"])
 
 
 def _raise_room_error(err) -> None:
     msg = err.message
+    code = getattr(err, "error_code", "")
+    if code == "ROOM_002":
+        raise HTTPException(status_code=404, detail=msg)
+    if code == "ROOM_003":
+        raise HTTPException(status_code=403, detail=msg)
+    if code == "ROOM_004":
+        raise HTTPException(status_code=409, detail=msg)
+    if code == "ROOM_008":
+        raise HTTPException(status_code=404, detail=msg)
     if "不存在" in msg:
         raise HTTPException(status_code=404, detail=msg)
     if "无权" in msg:
@@ -40,13 +52,13 @@ def list_invitable_users(db: Session = Depends(get_db),
     """返回可被当前用户邀请进自己房间的用户（排除已有成员）"""
     from app.crud.user import get_users
     from app.crud.room import get_user_rooms, is_room_member
-    if current_user.role != "admin":
-        rooms = [r for r in get_user_rooms(db, current_user.id) if r.owner_id == current_user.id]
-        if not rooms:
-            return []
-        owner_room_ids = [r.id for r in rooms]
-    else:
-        owner_room_ids = []
+    rooms = [
+        r for r in get_user_rooms(db, current_user.id)
+        if r.owner_id == current_user.id or is_room_admin(db, r.id, current_user.id)
+    ]
+    if not rooms:
+        return []
+    owner_room_ids = [r.id for r in rooms]
     result = []
     for u in get_users(db, limit=500):
         if u.id == current_user.id:
@@ -159,6 +171,29 @@ def list_members(room_id: int, db: Session = Depends(get_db),
         _raise_room_error(e)
 
 
+@router.delete("/{room_id}/members/{user_id}", response_model=dict)
+def remove_room_member(room_id: int, user_id: int, db: Session = Depends(get_db),
+                       current_user: User = Depends(get_current_active_user)):
+    try:
+        RoomService.remove_member(db, room_id, user_id, current_user)
+    except RoomServiceError as e:
+        _raise_room_error(e)
+    return {"message": "已移除成员"}
+
+
+@router.put("/{room_id}/members/{user_id}/role", response_model=RoomMemberResponse)
+def set_room_member_role(room_id: int, user_id: int,
+                         data: RoomMemberRoleUpdate,
+                         db: Session = Depends(get_db),
+                         current_user: User = Depends(get_current_active_user)):
+    try:
+        return RoomService.set_member_role(
+            db, room_id, user_id, data.role, current_user,
+        )
+    except RoomServiceError as e:
+        _raise_room_error(e)
+
+
 @router.get("/{room_id}/export")
 def export_room_messages(
     room_id: int,
@@ -169,7 +204,7 @@ def export_room_messages(
     room = get_room(db, room_id)
     if not room or not room.is_active:
         raise HTTPException(status_code=404, detail="聊天室不存在或已关闭")
-    if not is_room_member(db, room_id, current_user.id) and current_user.role != "admin":
+    if not is_room_member(db, room_id, current_user.id):
         raise HTTPException(status_code=403, detail="你不是该聊天室成员")
 
     # 从 JSONL 文件导出

@@ -17,7 +17,6 @@ from app.core.config import settings
 from app.services.message_service import MessageServiceError
 from app.services.room_service import RoomServiceError
 from app.services.file_service import FileServiceError
-from app.services.admin_service import AdminServiceError
 
 # 配置日志
 logger = logging.getLogger("chat_room.api")
@@ -142,14 +141,14 @@ class GlobalExceptionMiddleware(BaseHTTPMiddleware):
                 status_code=exc.status_code,
                 content={"detail": exc.detail},
             )
-        except (MessageServiceError, RoomServiceError, FileServiceError, AdminServiceError) as exc:
+        except (MessageServiceError, RoomServiceError, FileServiceError) as exc:
             # 自定义服务层异常：根据错误码/消息返回 4xx 而不是 500
             status_code = 400
             msg = getattr(exc, "message", str(exc) or "请求失败")
             error_code = getattr(exc, "error_code", "")
-            if "不存在" in msg or error_code in ("MSG_003", "ADMIN_002", "ADMIN_005", "FILE_005"):
+            if "不存在" in msg or error_code in ("MSG_003", "FILE_005"):
                 status_code = 404
-            elif "无权" in msg or "权限" in msg or error_code in ("MSG_004", "ADMIN_001", "ADMIN_003", "ADMIN_004", "ROOM_003", "FILE_002"):
+            elif "无权" in msg or "权限" in msg or error_code in ("MSG_004", "ROOM_003", "FILE_002"):
                 status_code = 403
             elif "已满" in msg:
                 status_code = 409

@@ -1,4 +1,7 @@
 ﻿import subprocess, sys, time, requests, json, os, signal
+
+# Manual integration script, not a pytest case
+__test__ = False
 os.environ["DATABASE_URL"] = "sqlite:///./data/test.db"
 from app.database import engine, Base
 import os; os.remove('data/test.db') if os.path.exists('data/test.db') else None

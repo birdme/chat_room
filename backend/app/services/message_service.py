@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.crud import (
     get_room, is_room_member,
+    is_room_admin,
     create_message, get_message, get_room_messages, get_private_messages,
     search_messages, delete_message as crud_delete_message,
     pin_message as crud_pin_message,
@@ -142,7 +143,9 @@ class MessageService:
         msg = get_message(db, message_id)
         if not msg:
             raise MessageServiceError("消息不存在", "MSG_003")
-        if msg.sender_id != user.id and user.role != "admin":
+        if msg.sender_id != user.id and not (
+            msg.room_id and is_room_admin(db, msg.room_id, user.id)
+        ):
             raise MessageServiceError("无权删除此消息", "MSG_004")
         return crud_delete_message(db, message_id)
 
@@ -154,7 +157,7 @@ class MessageService:
         room = get_room(db, msg.room_id)
         if not room:
             raise MessageServiceError("聊天室不存在", "MSG_001")
-        if room.owner_id != user.id and user.role != "admin":
+        if not is_room_admin(db, room.id, user.id):
             raise MessageServiceError("无权置顶消息", "MSG_004")
         return crud_pin_message(db, message_id)
 

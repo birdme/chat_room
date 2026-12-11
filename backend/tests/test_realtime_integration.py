@@ -23,7 +23,6 @@ def _create_user(db, email="alice@example.com"):
         nickname=email.split("@")[0],
         password_hash=hash_password("password123"),
         is_active=True,
-        role="user",
     )
     db.add(user)
     db.commit()

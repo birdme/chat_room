@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.crud import (
-    get_room, is_room_member, create_attachment,
+    get_room, is_room_member, is_room_admin, create_attachment,
     create_message, get_message,
 )
 from app.models.attachment import Attachment
@@ -59,7 +59,7 @@ class FileService:
             private_chat_user1_id = chat.user1_id
             private_chat_user2_id = chat.user2_id
         else:
-            raise FileServiceError("必须指定聊天室或私聊会话", "FILE_001")
+            raise FileServiceError("必须指定聊天室或私聊会话", "FILE_006")
 
         ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
         if ext not in settings.ALLOWED_EXTENSIONS:
@@ -143,14 +143,11 @@ class FileService:
 
         # 通过 WebSocket 广播消息
         from app.websocket.manager import manager
-        from app.schemas.message import MessageResponse, AttachmentResponse as AttSchema
-        from app.models.user import User as UserModel
-        import json as json_module
-        
-        resp = MessageResponse.model_validate(msg)
-        resp.sender_name = sender_name
-        resp.attachments = [AttSchema.model_validate(att)]
-        
+        from app.services.message_service import MessageService
+
+        # 复用消息服务的序列化逻辑：ORM 的 datetime 必须显式转成字符串，
+        # 否则 MessageResponse.model_validate(msg) 会直接抛 ValidationError。
+        resp = MessageService._to_response(msg, sender)
         message_data = resp.model_dump()
         if room_id:
             message_data["room_id"] = room_id
@@ -189,7 +186,18 @@ class FileService:
         if not msg:
             raise FileServiceError("文件所属消息不存在", "FILE_005")
 
-        if not is_room_member(db, msg.room_id, user.id) and user.role != "admin":
+        if msg.room_id is not None:
+            allowed = is_room_member(db, msg.room_id, user.id)
+        elif msg.private_chat_id is not None:
+            from app.crud.private_chat import is_private_chat_participant
+            allowed = is_private_chat_participant(
+                db, msg.private_chat_id, user.id
+            )
+        else:
+            allowed = False
+        if not allowed and not (
+            msg.room_id and is_room_admin(db, msg.room_id, user.id)
+        ):
             raise FileServiceError("无权访问此文件", "FILE_002")
 
         full_path = os.path.join(settings.UPLOAD_DIR, att.file_path)

@@ -1,4 +1,5 @@
 import sys
+import itertools
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,27 @@ if str(BACKEND_ROOT) not in sys.path:
 import app.database as database
 from app.database import Base
 import app.models  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def isolate_message_storage(monkeypatch, tmp_path):
+    """把聊天记录和上传目录重定向到临时目录，避免测试污染真实数据。"""
+    from app.core.config import settings
+    import app.services.chat_record_service as chat_record_service
+    import app.services.cleanup_service as cleanup_service
+    import app.utils.file_utils as file_utils
+
+    messages_dir = tmp_path / "messages"
+    uploads_dir = tmp_path / "uploads"
+    messages_dir.mkdir()
+    uploads_dir.mkdir()
+
+    monkeypatch.setattr(file_utils, "MESSAGES_DIR", str(messages_dir))
+    monkeypatch.setattr(chat_record_service, "MESSAGES_DIR", str(messages_dir))
+    monkeypatch.setattr(cleanup_service, "MESSAGES_DIR", str(messages_dir))
+    monkeypatch.setattr(settings, "UPLOAD_DIR", str(uploads_dir))
+
+    return {"messages": messages_dir, "uploads": uploads_dir}
 
 
 @pytest.fixture
@@ -101,6 +123,44 @@ def client(app, clean_websocket_manager):
     with TestClient(app) as test_client:
         yield test_client
         time.sleep(0)
+
+
+@pytest.fixture
+def user_factory(db_session):
+    """直接建用户并返回 ORM 对象，避免测试受登录速率限制影响。"""
+    from app.core.security import hash_password
+    from app.models.user import User
+
+    counter = itertools.count(1)
+
+    def create(nickname=None, is_active=True, password="password123"):
+        index = next(counter)
+        email = f"{nickname or 'user'}{index}@example.com"
+        user = User(
+            username=email,
+            email=email,
+            nickname=nickname or f"用户{index}",
+            password_hash=hash_password(password),
+            is_active=is_active,
+        )
+        db_session.add(user)
+        db_session.commit()
+        db_session.refresh(user)
+        return user
+
+    return create
+
+
+@pytest.fixture
+def auth_headers():
+    """为已建用户签发可直接使用的 Bearer token。"""
+    from app.core.security import create_access_token
+
+    def make(user):
+        token = create_access_token({"sub": str(user.id)})
+        return {"Authorization": f"Bearer {token}"}
+
+    return make
 
 
 @pytest.fixture

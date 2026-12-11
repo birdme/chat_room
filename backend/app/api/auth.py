@@ -11,7 +11,9 @@ from app.schemas.user import (
     UserCreate, UserLogin, UserResponse, TokenResponse, UserUpdate,
 )
 from app.services.auth_service import AuthService
-from app.core.security import get_current_active_user, get_current_session_id
+from app.core.security import (
+    get_current_active_user, get_current_session_id, get_current_user,
+)
 from app.models.user import User
 
 router = APIRouter(prefix="/api/auth", tags=["认证"])
@@ -71,10 +73,16 @@ def get_me(current_user: User = Depends(get_current_active_user)):
 @router.post("/refresh", response_model=TokenResponse)
 def refresh_token(
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_active_user),
+    current_user: User = Depends(get_current_user),
     session_id: Optional[str] = Depends(get_current_session_id),
 ):
-    """刷新当前终端 token；必须使用携带 session_id 的有效 token。"""
+    """刷新当前终端 token；必须使用携带 session_id 的有效 token。
+
+    认证依赖不在这里直接抛 401：不带 session_id 的旧 token 会被业务层
+    拒绝并给出明确原因，便于客户端区分“缺少会话”和“登录已失效”。
+    """
+    if current_user is None or not current_user.is_active:
+        raise HTTPException(status_code=401, detail="未登录或令牌已过期")
     result = AuthService.refresh_token(db, current_user, session_id)
     _raise_auth_failure(result)
     return TokenResponse(

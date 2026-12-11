@@ -5,7 +5,10 @@ from typing import Optional, List, Dict
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models.room import Room, room_members
+from app.models.room import (
+    Room, room_members,
+    ROOM_ROLE_FOUNDER, ROOM_ROLE_ADMIN, ROOM_ROLE_MEMBER, ROOM_ROLES,
+)
 from app.models.user import User
 from app.core.config import settings
 
@@ -45,7 +48,7 @@ def create_room(db: Session, name: str, description: str,
     db.add(room)
     db.commit()
     db.refresh(room)
-    add_member_to_room(db, room.id, owner_id)
+    add_member_to_room(db, room.id, owner_id, role=ROOM_ROLE_FOUNDER)
     return room
 
 
@@ -61,10 +64,13 @@ def update_room(db: Session, room_id: int, **kwargs) -> Optional[Room]:
     return room
 
 
-def add_member_to_room(db: Session, room_id: int, user_id: int) -> bool:
+def add_member_to_room(db: Session, room_id: int, user_id: int,
+                       role: str = ROOM_ROLE_MEMBER) -> bool:
     room = get_room(db, room_id)
     if not room:
         return False
+    if role not in ROOM_ROLES:
+        raise ValueError("无效的聊天室角色")
     exists = db.query(room_members).filter(
         room_members.c.room_id == room_id,
         room_members.c.user_id == user_id,
@@ -76,9 +82,45 @@ def add_member_to_room(db: Session, room_id: int, user_id: int) -> bool:
     ).count()
     if current_count >= room.max_members:
         return False
-    db.execute(room_members.insert().values(room_id=room_id, user_id=user_id))
+    db.execute(room_members.insert().values(
+        room_id=room_id, user_id=user_id, role=role,
+    ))
     db.commit()
     return True
+
+
+def get_room_member_role(db: Session, room_id: int, user_id: int) -> Optional[str]:
+    row = db.query(room_members.c.role).filter(
+        room_members.c.room_id == room_id,
+        room_members.c.user_id == user_id,
+    ).first()
+    return row[0] if row else None
+
+
+def set_room_member_role(db: Session, room_id: int, user_id: int,
+                         role: str) -> bool:
+    if role not in ROOM_ROLES:
+        raise ValueError("无效的聊天室角色")
+    result = db.execute(
+        room_members.update()
+        .where(
+            room_members.c.room_id == room_id,
+            room_members.c.user_id == user_id,
+        )
+        .values(role=role)
+    )
+    db.commit()
+    return result.rowcount > 0
+
+
+def is_room_admin(db: Session, room_id: int, user_id: int) -> bool:
+    """聊天室创建者固定为管理员；成员角色为 admin 的也是管理员。"""
+    room = get_room(db, room_id)
+    if not room:
+        return False
+    if room.owner_id == user_id:
+        return True
+    return get_room_member_role(db, room_id, user_id) == ROOM_ROLE_ADMIN
 
 
 def remove_member_from_room(db: Session, room_id: int, user_id: int) -> bool:
@@ -97,6 +139,39 @@ def get_room_members(db: Session, room_id: int) -> List[User]:
     if not room:
         return []
     return room.members.all()
+
+
+def get_room_member_rows(db: Session, room_id: int) -> List[dict]:
+    """返回成员及群内角色，供 HTTP/WS 展示使用。"""
+    room = get_room(db, room_id)
+    if not room:
+        return []
+    rows = (
+        db.query(
+            User.id,
+            User.username,
+            User.nickname,
+            User.avatar,
+            room_members.c.role,
+        )
+        .join(room_members, room_members.c.user_id == User.id)
+        .filter(room_members.c.room_id == room_id)
+        .order_by(room_members.c.joined_at, User.id)
+        .all()
+    )
+    result = []
+    for row in rows:
+        role = row.role or ROOM_ROLE_MEMBER
+        if row.id == room.owner_id:
+            role = ROOM_ROLE_FOUNDER
+        result.append({
+            "id": row.id,
+            "username": row.username,
+            "nickname": row.nickname,
+            "avatar": row.avatar or "",
+            "role": role,
+        })
+    return result
 
 
 def get_room_member_count(db: Session, room_id: int) -> int:

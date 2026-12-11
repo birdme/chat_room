@@ -27,16 +27,13 @@ def get_or_create_private_chat(
     
     返回 private_chat_id 及目标用户信息。
     """
-    # 创建（幂等）或获取已有会话
-    chat = create_private_chat(db, current_user.id, target_user_id)
-    
-    # 获取目标用户信息
     from app.models.user import User as UserModel
     target = db.query(UserModel).filter(UserModel.id == target_user_id).first()
     if not target:
         raise HTTPException(status_code=404, detail="目标用户不存在")
-    
-    from app.models.private_chat import PrivateChat as PcModel
+
+    # 先确认目标用户存在，再创建（幂等）或获取已有会话，避免留下无效会话
+    chat = create_private_chat(db, current_user.id, target_user_id)
     
     return {
         "private_chat_id": chat.id,

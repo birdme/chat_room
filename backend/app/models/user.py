@@ -17,7 +17,6 @@ class User(Base):
     nickname = Column(String(50), nullable=False)
     avatar = Column(String(255), default="")
     email = Column(String(100), default="")
-    role = Column(String(20), default="user")
     is_active = Column(Boolean, default=True)
     last_login = Column(DateTime, default=utc_now)
     created_at = Column(DateTime, default=utc_now)

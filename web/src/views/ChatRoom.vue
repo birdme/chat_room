@@ -16,7 +16,7 @@
           title="成员列表"
         />
         <el-button
-          v-if="is_room_owner"
+          v-if="is_room_admin"
           type="success"
           size="small"
           @click="openInviteDialog"
@@ -91,6 +91,34 @@
             {{ (m.nickname || m.username || '?')[0] }}
           </div>
           <span class="member-name">{{ m.nickname || m.username }}</span>
+          <el-tag
+            v-if="m.role === 'founder'"
+            class="member-role"
+            type="danger"
+            size="small"
+            effect="plain"
+          >
+            群主
+          </el-tag>
+          <el-tag
+            v-else-if="m.role === 'admin'"
+            class="member-role"
+            type="warning"
+            size="small"
+            effect="plain"
+          >
+            管理员
+          </el-tag>
+          <el-button
+            v-if="is_room_owner && m.role !== 'founder'"
+            class="member-role-action"
+            link
+            type="primary"
+            size="small"
+            @click="toggleMemberRole(m)"
+          >
+            {{ m.role === 'admin' ? '取消管理员' : '设为管理员' }}
+          </el-button>
         </div>
       </div>
     </el-dialog>
@@ -120,7 +148,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, nextTick, watch } from "vue"
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { ElMessage, ElMessageBox } from "element-plus"
 import { ArrowLeft, User, Download, Paperclip } from "@element-plus/icons-vue"
@@ -150,6 +178,13 @@ const showMembers = ref(false)
 const members = ref([])
 const room_detail = ref(null)
 const is_room_owner = ref(false)
+const is_room_admin = computed(() => {
+  if (is_room_owner.value) return true
+  const me = members.value.find(
+    (m) => m.id === userStore.current_user?.id
+  )
+  return me?.role === "admin"
+})
 const showInviteUser = ref(false)
 const invite_user_id = ref(null)
 const invitable_users = ref([])
@@ -282,6 +317,22 @@ const fetchMembers = async () => {
     members.value = res || []
   } catch {
     members.value = []
+  }
+}
+
+const toggleMemberRole = async (member) => {
+  const next_role = member.role === "admin" ? "member" : "admin"
+  try {
+    await request.put(
+      `/rooms/${room_id.value}/members/${member.id}/role`,
+      { role: next_role }
+    )
+    ElMessage.success(
+      next_role === "admin" ? "已设为管理员" : "已取消管理员"
+    )
+    await fetchMembers()
+  } catch (err) {
+    ElMessage.error(err.message || "操作失败")
   }
 }
 
@@ -651,8 +702,15 @@ watch(
   flex-shrink: 0;
 }
 .member-name {
+  flex: 1;
   font-size: 14px;
   color: #303133;
+}
+.member-role {
+  margin-right: 4px;
+}
+.member-role-action {
+  margin-left: 8px;
 }
 .chat-actions .el-button + .el-button {
   margin-left: 0;

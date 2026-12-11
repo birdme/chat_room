@@ -21,6 +21,10 @@ class RoomInviteCreate(BaseModel):
     invitee_id: int = Field(..., gt=0)
 
 
+class RoomMemberRoleUpdate(BaseModel):
+    role: str = Field(..., pattern=r"^(admin|member)$")
+
+
 class RoomInviteResponse(BaseModel):
     id: int
     room_id: int
@@ -38,7 +42,7 @@ class RoomMemberResponse(BaseModel):
     username: str
     nickname: str
     avatar: str
-    role: str
+    role: str = "member"
 
     model_config = {"from_attributes": True}
 

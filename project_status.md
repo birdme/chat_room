@@ -15,13 +15,13 @@
 │       ├── api/         ✅ auth, room, message, private, file, search, cleanup
 │       ├── crud/        ✅ user, room, message, private_chat
 │       ├── schemas/     ✅ user, room, message, private_chat
-│       ├── services/    ✅ 6 个文件（auth/room/message/file/admin + __init__）
+│       ├── services/    ✅ auth/room/message/file/notification 等服务
 │       ├── websocket/   ✅ manager.py, handlers.py, heartbeat.py
 │       └── api/ws.py    ✅ 认证+路由转发薄层
 ├── web/             ✅ 前端 (Vue.js) — 全部开发完成（24 个代码文件）
 ├── mobile/          🔶 手机端 (uni-app) — 目录结构存在，无代码文件
 ├── docs/            ✅ detailed_design.md, 任务书.md, requirements.md, 修改建议清单.md
-└── tests/           ❌ 不存在
+└── tests/           ✅ backend/tests + web/tests
 
 ---
 
@@ -37,10 +37,10 @@
 | API routes      | ✅ 已完成 | auth（注册/登录/个人信息）、room（CRUD+成员管理）、message（发送/获取/删除/历史/编辑）、private（私聊 CRUD）、file（上传/下载）、search（搜索）、cleanup（清理） |
 | CRUD            | ✅ 已完成 | user, room, message, private_chat                   |
 | Schemas         | ✅ 已完成 | user, room, message, private_chat                   |
-| Services        | ✅ 已完成 | auth_service, room_service, message_service, file_service, admin_service |
+| Services        | ✅ 已完成 | auth_service, room_service, message_service, file_service, notification_service |
 | WebSocket       | ✅ 已完成 | manager.py（ConnectionManager）、handlers.py（房间/私聊/心跳分发）、heartbeat.py（自动超时清理）、api/ws.py（令牌认证+路由） |
 | Utils           | ✅ 已完成 | file_lock.py, file_utils.py, response.py, time.py, validators.py |
-| Tests           | ❌ 不存在 | 后端测试目录和代码均未创建                            |
+| Tests           | ✅ 已完成 | pytest 覆盖认证、房间、消息、私聊、文件、登录会话与实时 WebSocket |
 
 ---
 
@@ -105,7 +105,7 @@
 | ~~后端 utils/**~~                | P0     | ✅ 已完成 |                                |
 | ~~JWT sub 类型修复~~              | P0     | ✅ 已完成 | RFC 7519 标准兼容               |
 | ~~Web 前端全部开发~~              | P0     | ✅ 已完成 | 24 个文件全部完成                |
-| **后端测试（tests/）**           | P1     | ⏳ 3-5天  | 各 API 和 WebSocket 单元测试     |
+| ~~后端测试（tests/）~~           | P1     | ✅ 已完成 | pytest API + 实时 WebSocket 集成测试 |
 | **前后端联调测试**                | P1     | ⏳ 2-3天  | API 对接、WebSocket 通信验证     |
 | **手机端 uni-app 开发**          | P0     | 🔥 待开始 | 预计 5-7 天                     |
 | **生产部署配置**                  | P2     | ⏳ 1-2天  | Docker/Nginx 配置、生产环境部署   |
@@ -118,7 +118,7 @@
 2. **第二阶段（WebSocket + 前端 Web 核心界面）** → ✅ **全部完成**
 3. **第三阶段（私聊 + 文件传输前端）** → ✅ **全部完成**
 4. **🔥 当前重点（P0）：手机端 uni-app 开发** → 待开始
-5. **⏳ P1：后端测试 + 前后端联调测试** → 待开始
+5. **✅ P1：后端测试已完成；⏳ 前后端联调测试** → 待继续
 6. **⏳ P2：生产部署配置（Docker/Nginx）** → 待开始
 
 ---
@@ -190,3 +190,11 @@
 - 明确周期同步按 `session_id` 粒度执行，同一用户其他终端在线不会保住过期终端
 - 补齐 `connected` 欢迎消息、`conn_id` 心跳隔离、WS 关闭码与前端按需引入说明
 - 测试文档补充 ST-017~ST-023、WT-036~WT-037 及自动化测试映射
+
+### 2026-12-11 — 群内角色、邀请机制与测试补齐
+- 移除系统级管理员与 `/api/admin/*`，改为 `room_members.role` 的 `founder/admin/member` 三级角色
+- 公开房间可直接加入；不公开房间由群主/管理员邀请，被邀请人接受或拒绝
+- 新增移除成员、设置/取消管理员、可邀请用户与邀请处理接口
+- 聊天室前端补充成员角色展示、管理员设置与邀请流程
+- 新增后端 API/权限/实时连接测试与前端 Vitest 用例；后端 79 项、前端 62 项全部通过
+- 修正 `test_api_final.py` 被 pytest 误收集的问题，手工联调脚本明确标记为非测试

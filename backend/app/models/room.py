@@ -15,7 +15,14 @@ room_members = Table(
     Column("room_id", Integer, ForeignKey("rooms.id"), primary_key=True),
     Column("user_id", Integer, ForeignKey("users.id"), primary_key=True),
     Column("joined_at", DateTime, default=utc_now),
+    Column("role", String(20), default="member"),
 )
+
+
+ROOM_ROLE_FOUNDER = "founder"
+ROOM_ROLE_ADMIN = "admin"
+ROOM_ROLE_MEMBER = "member"
+ROOM_ROLES = (ROOM_ROLE_FOUNDER, ROOM_ROLE_ADMIN, ROOM_ROLE_MEMBER)
 
 
 class Room(Base):

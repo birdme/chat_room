@@ -1,13 +1,14 @@
 # 内网聊天室系统详细设计说明书
 
 ## 文档信息
-- 版本：v2.0
-- 日期：2026-11-24
-- 状态：评审后更新版（反映当前实际实现）
+- 版本：v3.3
+- 日期：2026-12-11
+- 状态：已同步当前实际实现
 
-> 本文档已根据 2026-11-24 的代码评审结果与当前实际实现同步更新。
-> 原 v1.x 中的部分设计（消息文件化存储、邮箱验证码登录、入群审批流程等）
-> 已在当前代码中改为更简化的实现，相关章节已标注。
+> 本文档已根据当前代码同步更新。
+> 当前系统不设系统级管理员，也不提供“申请入群审批”和“邀请审批”流程。
+> 群内权限由 `founder`（群主）、`admin`（群内管理员）、`member`（普通成员）三类角色控制。
+> 公开聊天室可直接加入；不公开聊天室由群主或群内管理员邀请，被邀请人接受后加入。
 
 ---
 
@@ -80,10 +81,13 @@
 - 创建聊天室
 - 获取/修改聊天室信息
 - 加入/退出聊天室（join/leave）
-- 删除聊天室（仅创建者或管理员，软删除）
-- 成员列表查询
+- 删除聊天室（仅群主或群内管理员，软删除）
+- 成员列表查询（返回群内角色）
+- 群主设置/取消群内管理员
+- 群主或群内管理员邀请成员；被邀请人接受/拒绝邀请
 - 最大成员数限制与成员数统计
 - 成员数与当前在线人数展示
+- 不提供入群申请、入群审批和邀请审批
 
 ### 2.3 私聊模块
 - 通过 WebSocket 建立/加入私聊会话
@@ -107,9 +111,10 @@
 
 | 表名 | 说明 |
 |------|------|
-| users | 用户表（含角色/活跃状态/最后登录时间） |
+| users | 用户表（含活跃状态/最后登录时间） |
 | rooms | 聊天室表 |
 | room_members | 聊天室成员关联表 |
+| room_invites | 聊天室邀请记录表 |
 | messages | 消息表（聊天室 + 私聊统一存放） |
 | attachments | 文件附件表 |
 | private_chats | 私聊会话表 |
@@ -129,7 +134,6 @@
 | nickname | VARCHAR(50) | NOT NULL | 昵称 |
 | avatar | VARCHAR(255) | DEFAULT '' | 头像 URL |
 | email | VARCHAR(100) | DEFAULT '' | 邮箱（邮箱注册时与 username 一致，供后续验证码使用） |
-| role | VARCHAR(20) | DEFAULT 'user' | 角色（user/admin） |
 | is_active | BOOLEAN | DEFAULT TRUE | 是否活跃（禁用 = False） |
 | last_login | DATETIME | | 最后登录时间 |
 | created_at | DATETIME | NOT NULL DEFAULT CURRENT_TIMESTAMP | 创建时间 |
@@ -140,6 +144,8 @@
 - 多对多 → rooms（通过 room_members 中间表）
 - 一对多 → private_chats（user1_id / user2_id）
 - 一对多 → attachments（sender_id 概念延伸）
+
+> 用户表不再包含系统级 `role` 字段；权限按聊天室成员角色判定。
 
 #### 3.2.2 rooms - 聊天室表
 | 字段名 | 类型 | 约束 | 说明 |
@@ -155,8 +161,9 @@
 | updated_at | DATETIME | DEFAULT CURRENT_TIMESTAMP 自动更新 | 更新时间 |
 
 **说明**：
-- 成员关系通过 `room_members` 关联表维护（user_id, room_id, joined_at）
-- 创建聊天室时自动将创建者加入成员表
+- 成员关系通过 `room_members` 关联表维护（user_id, room_id, joined_at, role）
+- 创建聊天室时自动将创建者加入成员表，并写入 `role='founder'`
+- 群主角色固定；群内管理员由群主设置或取消
 - 成员数上限检查在 `RoomService.join_room` 中使用 count 查询（避免加载全量成员）
 
 **索引**：
@@ -168,8 +175,30 @@
 | room_id | INTEGER | PRIMARY KEY, FK = rooms.id | 聊天室 ID |
 | user_id | INTEGER | PRIMARY KEY, FK = users.id | 用户 ID |
 | joined_at | DATETIME | DEFAULT CURRENT_TIMESTAMP | 加入时间 |
+| role | VARCHAR(20) | DEFAULT 'member' | 群内角色：founder / admin / member |
 
 **约束**：联合主键 (room_id, user_id)
+
+**角色说明**：
+- `founder`：群主，固定为房间 `owner_id`，可设置/取消管理员
+- `admin`：群内管理员，可邀请成员、移除普通成员、修改房间、删除消息、置顶消息
+- `member`：普通成员，可查看成员、发送消息、导出聊天记录
+
+#### 3.2.3.1 room_invites - 聊天室邀请记录表
+| 字段名 | 类型 | 约束 | 说明 |
+|--------|------|------|------|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | 邀请 ID |
+| room_id | INTEGER | NOT NULL, FK = rooms.id | 聊天室 ID |
+| inviter_id | INTEGER | NOT NULL, FK = users.id | 邀请人 ID |
+| invitee_id | INTEGER | NOT NULL, FK = users.id | 被邀请人 ID |
+| status | VARCHAR(20) | DEFAULT 'pending' | 状态：pending/accepted/rejected/canceled |
+
+**约束**：UNIQUE(room_id, invitee_id)
+
+**说明**：
+- 仅群主或群内管理员可以创建邀请
+- 同一房间对同一用户只保留一条记录；重复邀请会重置为 `pending`
+- 邀请没有“待审批”状态；被邀请人接受后直接写入 `room_members`
 
 #### 3.2.4 messages - 消息表
 | 字段名 | 类型 | 约束 | 说明 |
@@ -313,7 +342,7 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 ## 5. API接口设计
 
 > 以下为当前实际实现的 API 接口清单（由 OpenAPI schema 生成）。
-> 原 v1.x 中描述的部分接口（邮箱验证码、Token 刷新、入群审批、导出聊天记录、私聊 REST 历史查询等）
+> 原 v1.x 中描述的部分接口（邮箱验证码、入群申请、入群审批、私聊 REST 历史查询等）
 > 在当前实现中未提供或已改为 WebSocket 方式，已在相应位置标注。
 
 ### 5.1 认证模块
@@ -348,6 +377,30 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - 请求体: UserUpdate（可更新 nickname / email / avatar / password）
 - 响应: UserResponse
 
+#### 5.1.5 刷新当前终端 Token
+- URL: POST /api/auth/refresh
+- 请求头: Authorization: Bearer {token}
+- 响应: { access_token, expires_in, user: UserResponse }
+- 说明: 必须携带包含有效 `session_id` 的 Token；刷新后沿用同一登录会话
+
+#### 5.1.6 活跃会话列表
+- URL: GET /api/sessions/active
+- 请求头: Authorization: Bearer {token}
+- 响应: 按用户聚合的活跃会话数组；每项含 `user_id / username / nickname / is_online / terminal_count / terminals`
+- 说明: 终端按 `(归一化 IP, terminal_type)` 去重；查看本人终端返回完整 IP，查看他人终端返回脱敏 IP
+
+#### 5.1.7 获取指定用户的终端详情
+- URL: GET /api/sessions/active/{user_id}/terminals
+- 请求头: Authorization: Bearer {token}
+- 响应: 该用户去重后的终端数组（含 `ip`、`terminal_type`、`connected_at`）
+- 说明: 用户无活跃会话时返回 404
+
+#### 5.1.8 退出当前终端
+- URL: POST /api/sessions/logout
+- 请求头: Authorization: Bearer {token}
+- 请求体: { session_id? }
+- 说明: 携带 `session_id` 时只失效该登录会话并仅关闭对应 WebSocket；不携带时退出全部终端；`session_id` 与 Token 不匹配或不属于当前用户时返回 401
+
 ### 5.2 聊天室模块
 
 #### 5.2.1 聊天室列表
@@ -377,32 +430,34 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - 请求头: Authorization: Bearer {token}
 - 请求体: { name?, description?, max_members?, is_active? }
 - 响应: RoomResponse
-- 说明: 仅房间所有者或管理员可修改
+- 说明: 仅群主或群内管理员可修改
 
 #### 5.2.5 删除聊天室
 - URL: DELETE /api/rooms/{room_id}
 - 请求头: Authorization: Bearer {token}
 - 响应: { message: "删除成功" }
-- 说明: 仅房间所有者或管理员可删除（软删除，将 `is_active` 置为 `False`）
+- 说明: 仅群主或群内管理员可删除（软删除，将 `is_active` 置为 `False`）
 
 #### 5.2.6 加入聊天室
 - URL: POST /api/rooms/{room_id}/join
 - 请求头: Authorization: Bearer {token}
 - 响应: { message: "加入成功" }
-- 说明: 公开房间所有用户可加入；不公开房间仅创建者/管理员可直接加入，其他用户需邀请同意后加入；已满员返回 400
+- 说明: 公开房间所有用户可直接加入；不公开房间仅群主/群内管理员可直接加入，其他用户需接受邀请后加入；已满员返回 409（`ROOM_004`）
+- 不提供“申请入群”接口，也不存在管理员审批加入流程
 
 #### 5.2.6.1 获取可邀请用户
 - URL: GET /api/rooms/invitable-users
 - 请求头: Authorization: Bearer {token}
 - 响应: [RoomMemberResponse]
-- 说明: 返回当前用户有权邀请的用户；普通创建者必须有自己创建的房间；管理员返回全部用户；排除自己
+- 说明: 返回当前用户有权邀请的用户；当前用户必须是至少一个房间的群主或群内管理员；排除自己及已成为相关房间成员的用户
 
 #### 5.2.6.2 创建房间邀请
 - URL: POST /api/rooms/{room_id}/invites
 - 请求头: Authorization: Bearer {token}
 - 请求体: { invitee_id }
 - 响应 (201): RoomInviteResponse
-- 说明: 仅创建者或管理员可邀请；在线离线用户均可邀请；同一房间同一被邀请人只保留一条记录，重复邀请会重置为 pending
+- 说明: 仅群主或群内管理员可邀请；在线离线用户均可邀请；同一房间同一被邀请人只保留一条记录，重复邀请会重置为 pending
+- 邀请由被邀请人本人接受/拒绝，不需要管理员二次审批
 
 #### 5.2.6.3 获取我的待处理邀请
 - URL: GET /api/rooms/invites
@@ -432,12 +487,13 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - URL: GET /api/rooms/{room_id}/members
 - 请求头: Authorization: Bearer {token}
 - 响应: [RoomMemberResponse]
+- 响应字段包含 `role`：`founder`（群主）/ `admin`（群内管理员）/ `member`（普通成员）
 
 #### 5.2.9 导出聊天室聊天记录
 - URL: GET /api/rooms/{room_id}/export
 - 请求头: Authorization: Bearer {token}
 - 响应: 文本文件下载（txt, UTF-8, CRLF 换行）
-- 说明: 要求聊天室成员或管理员；从 `data/messages/room_{room_id}.json` 读取并导出行格式化文本
+- 说明: 要求聊天室成员、群主或群内管理员；从 `data/messages/room_{room_id}.json` 读取并导出行格式化文本
 
 ### 5.3 消息模块
 
@@ -464,13 +520,13 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - URL: DELETE /api/messages/{message_id}
 - 请求头: Authorization: Bearer {token}
 - 响应: { message: "删除成功" }
-- 说明: 发送者本人或管理员可删除（软删除）
+- 说明: 发送者本人或该聊天室群主/群内管理员可删除（软删除）
 
 #### 5.3.5 置顶/取消置顶消息
 - URL: POST /api/messages/{message_id}/pin
 - 请求头: Authorization: Bearer {token}
 - 响应: { message: "操作成功" }
-- 说明: 聊天室所有者或管理员可操作
+- 说明: 聊天室群主或群内管理员可操作
 
 #### 5.3.6 上传文件
 - URL: POST /api/messages/upload
@@ -497,31 +553,23 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - 说明: 要求当前用户与 `target_user_id` 之间存在私聊会话且为参与者；
   从 `data/messages/private_{小ID}-{大ID}.json` 读取并导出行格式化文本
 
-### 5.4 管理员模块
+### 5.4 群内管理模块
 
-#### 5.4.1 用户列表
-- URL: GET /api/admin/users
-- 请求头: Authorization: Bearer {token (admin)}
-- 参数: skip?=0, limit?=100, keyword?
-- 响应: [UserResponse]
+> 当前系统不提供 `/api/admin/*` 系统管理员接口，也不存在用户级 `role` 字段。
+> 以下权限均以“当前用户在该聊天室中的角色”为准。
 
-#### 5.4.2 用户状态切换
-- URL: PUT /api/admin/users/{user_id}/status
-- 请求头: Authorization: Bearer {token (admin)}
-- 响应: UserResponse
-- 说明: 切换 is_active（启用/禁用），不能操作其他管理员或自己
+#### 5.4.1 移除成员
+- URL: DELETE /api/rooms/{room_id}/members/{user_id}
+- 请求头: Authorization: Bearer {token}
+- 响应: { message: "已移除成员" }
+- 说明: 群主或群内管理员可操作；不能移除群主；群内管理员不能移除其他管理员
 
-#### 5.4.3 聊天室列表（全量）
-- URL: GET /api/admin/rooms
-- 请求头: Authorization: Bearer {token (admin)}
-- 参数: skip?=0, limit?=100
-- 响应: [RoomResponse]
-
-#### 5.4.4 聊天室状态切换
-- URL: PUT /api/admin/rooms/{room_id}/status
-- 请求头: Authorization: Bearer {token (admin)}
-- 响应: RoomResponse
-- 说明: 切换 is_active（关闭/恢复）
+#### 5.4.2 设置/取消群内管理员
+- URL: PUT /api/rooms/{room_id}/members/{user_id}/role
+- 请求头: Authorization: Bearer {token}
+- 请求体: { role: "admin" | "member" }
+- 响应: RoomMemberResponse
+- 说明: 仅群主可操作；群主角色固定，不能修改；目标用户必须是该聊天室成员
 
 ### 5.5 系统
 
@@ -614,6 +662,7 @@ WebSocket 关闭码：
 | 401 | 未认证 / Token 无效 |
 | 403 | 无权限 |
 | 404 | 资源不存在 |
+| 409 | 资源冲突（如聊天室人数已满） |
 | 422 | Pydantic 数据验证失败 |
 | 500 | 服务器内部错误 |
 
@@ -626,12 +675,16 @@ WebSocket 关闭码：
 |------|--------|------|-----------|
 | 认证 | `AUTH_001` | 用户名已存在 / 邮箱已注册 / 注册失败 | 400 |
 | 认证 | `AUTH_002` | 用户名/邮箱或密码错误 | 401 |
-| 聊天室 | `ROOM_001` | 无权创建聊天室 | 400 |
 | 聊天室 | `ROOM_002` | 聊天室不存在或已关闭 | 404 |
 | 聊天室 | `ROOM_003` | 不是聊天室成员 / 无权修改 | 403 |
-| 聊天室 | `ROOM_004` | 聊天室人数已满 | 400 |
+| 聊天室 | `ROOM_004` | 聊天室人数已满 | 409 |
 | 聊天室 | `ROOM_005` | 群主不能退出 / 不能移除群主 | 400 |
 | 聊天室 | `ROOM_006` | 用户不存在 | 400 |
+| 聊天室 | `ROOM_007` | 用户已是聊天室成员 | 400 |
+| 聊天室 | `ROOM_008` | 邀请不存在或无权操作 | 404 |
+| 聊天室 | `ROOM_009` | 邀请已处理 | 400 |
+| 聊天室 | `ROOM_010` | 无效的成员角色 | 400 |
+| 聊天室 | `ROOM_011` | 该用户不在聊天室中 | 400 |
 | 消息 | `MSG_001` | 聊天室不存在或已关闭 | 404 |
 | 消息 | `MSG_002` | 不是该聊天室成员 / 私聊参与者校验失败 | 403 |
 | 消息 | `MSG_003` | 消息不存在 | 404 |
@@ -642,13 +695,8 @@ WebSocket 关闭码：
 | 文件 | `FILE_003` | 不支持的文件类型 | 400 |
 | 文件 | `FILE_004` | 文件大小超出限制 | 400 |
 | 文件 | `FILE_005` | 文件不存在 | 404 |
-| 管理 | `ADMIN_001` | 需要管理员权限 | 403 |
-| 管理 | `ADMIN_002` | 用户不存在 / 操作失败 | 404 |
-| 管理 | `ADMIN_003` | 不能操作其他管理员 / 不能修改自己 | 403 |
-| 管理 | `ADMIN_004` | 无效的角色类型 | 400 |
-| 管理 | `ADMIN_005` | 聊天室不存在 | 404 |
-| 管理 | `ADMIN_006` | 该用户不在聊天室中 | 400 |
-| 管理 | `ADMIN_007` | 不能移除群主 | 400 |
+
+> 系统已移除 `/api/admin/*` 与 `ADMIN_*` 错误码。群管理越权统一返回 `ROOM_003`，角色非法返回 `ROOM_010`。
 
 ---
 
@@ -678,7 +726,7 @@ WebSocket 关闭码：
 - 文件名 UUID 化（`{uuid}.{ext}`），防路径遍历
 - 流式写入（1MB 分块），避免大文件 OOM
 - 下载响应带 `X-Content-Type-Options: nosniff` 安全头
-- `FileService.get_file_url` 校验聊天室成员/管理员权限后才返回文件信息
+- `FileService.get_file_url` 校验聊天室成员或群主/群内管理员权限后才返回文件信息
 
 ### 7.4 中间件
 
@@ -859,9 +907,10 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 | v2.7 | 2026-12-11 | **聊天室公开性与邀请机制**：公开房间自由加入；不公开房间仅创建者邀请、被邀请人同意后加入且仅成员可见；新增 `room_invites` 表与邀请 API |
 | v2.8 | 2026-12-11 | **邮箱注册与房间管理体验**：注册改为邮箱账号、昵称默认取邮箱前缀；用户列表支持昵称/邮箱显示切换；房间列表显示成员数/在线数；创建者可从侧边栏删除房间；创建后自动进入房间 |
 | v2.9 | 2026-12-11 | **登录身份收敛**：登录明确为邮箱唯一标识；`username` 仅作为兼容字段且必须与邮箱一致；前端登录表单改为提交 `email/password` |
-| v3.0 | 2026-12-11 | **多终端会话去重与展示**：会话按 `(归一化IP, terminal_type)` 去重，本机回环/IPv6 映射地址归一；重复登录保留最新记录；退出时按终端批量失效；侧边栏终端列表修复遮挡；测试用例并入 `tests/` 目录 |
+| v3.0 | 2026-12-11 | **多终端会话去重与展示**：会话按 `(归一化IP, terminal_type)` 去重，本机回环/IPv6 映射地址归一；重复登录保留最新记录；退出时精确失效当前会话；侧边栏终端列表修复遮挡；测试用例并入 `tests/` 目录 |
 | v3.1 | 2026-12-11 | **登录会话在线状态可靠性**：服务启动清理残留假在线会话；后台 70 秒同步数据库会话与 WebSocket 连接；断线保留宽限期；心跳精确返回 `conn_id`；全局通知连接恢复对应会话 |
 | v3.2 | 2026-12-11 | **实时状态与前端构建收敛**：会话在线改为 `last_disconnected_at` 起算 180 秒宽限期并按 `session_id` 粒度同步；心跳时序统一配置并精确到连接；Element Plus 改按需引入，补齐 ESLint 配置，构建移除大 chunk 警告 |
+| v3.3 | 2026-12-11 | **群内角色与邀请收敛**：移除系统级管理员与 `/api/admin/*`；`room_members` 增加 `founder/admin/member` 角色；群主可设置/取消管理员；群主或管理员可邀请成员；不提供入群申请、入群审批与邀请审批；同步接口、错误码、界面与架构章节 |
 
 ## 12. 界面设计与交互说明
 
@@ -1039,12 +1088,12 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 
 | API | 用途 |
 |-----|------|
-| `POST /api/auth/logout` | 退出登录，失效会话 |
+| `POST /api/sessions/logout` | 退出当前终端并失效对应登录会话 |
 
 ####12.4.4 依赖的数据表
 
 - `users` — 读取用户信息
-- `login_sessions` — 登出时删除/失效会话
+- `login_sessions` — 登出时失效当前终端会话（无 `session_id` 时失效全部终端）
 
 ---
 
@@ -1101,15 +1150,13 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 |-----|------|
 | `GET /api/sessions/active` | 获取所有活跃用户列表（多终端只返回终端数） |
 | `GET /api/sessions/active/{user_id}/terminals` | 展开用户后获取该用户终端详情（终端类型和IP；他人IP脱敏） |
-| `GET /api/users/:id` | 获取指定用户信息 |
-| `GET /api/messages/private?user_id=:id` | 获取与该用户的私聊历史 |
+| `GET /api/private/:target_user_id` | 创建/获取与该用户的私聊会话 |
 
 ####12.5.4 依赖的数据表
 
 - `users` — 用户基本信息
-- `active_sessions`（实时在线会话视图）— 基于 `login_sessions` 聚合，按会话粒度展示
 - `login_sessions` — 所有登录会话记录（含IP、终端类型、过期时间）
-- `messages` / `message_recipients` — 私聊历史消息
+- `private_chats` — 私聊会话记录
 
 ---
 
@@ -1138,7 +1185,7 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 2. 点击聊天室 → 右侧切换为聊天室窗口（`#room-chat-panel`）
 3. 点击 `+` 按钮 → 弹出"创建聊天室"弹窗
 4. 创建成功 → 自动进入新聊天室并建立房间 WebSocket（在线数立即变为 1）
-5. 创建者点击删除按钮 → 确认后软删除房间；若当前正在该房间页面则返回首页
+5. 群主点击删除按钮 → 确认后软删除房间；若当前正在该房间页面则返回首页
 
 ####12.6.2.1 未读与隐藏面板提示
 
@@ -1153,14 +1200,15 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 | `GET /api/rooms` | 获取用户可用的聊天室列表 |
 | `GET /api/rooms/:id/members` | 获取聊天室成员列表 |
 | `POST /api/rooms` | 创建聊天室 |
-| `POST /api/rooms/:id/join` | 申请加入聊天室 |
+| `POST /api/rooms/:id/join` | 直接加入公开聊天室 |
 | `GET /api/rooms/:id/messages` | 获取聊天室历史消息 |
 
 ####12.6.4 依赖的数据表
 
-- `chat_rooms` — 聊天室基本信息
-- `chat_room_members` — 聊天室成员关联
-- `chat_room_applications` — 加入申请记录
+- `rooms` — 聊天室基本信息
+- `room_members` — 聊天室成员关联及群内角色
+
+> 不包含入群申请记录表。
 
 ---
 
@@ -1237,16 +1285,15 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 
 | API | 用途 |
 |-----|------|
-| `GET /api/messages/private?user_id=:id` | 获取私聊历史消息 |
-| `POST /api/messages/private/export` | 导出私聊记录 |
-| WebSocket `private_message` | 实时发送/接收私聊消息 |
-| WebSocket `private_message_recall` | 撤回私聊消息 |
-| WebSocket `private_message_delete` | 删除私聊消息（单侧） |
+| `GET /api/private/:target_user_id` | 创建/获取私聊会话 |
+| `GET /api/messages/private/:private_chat_id` | 获取私聊历史消息 |
+| `GET /api/private/:target_user_id/export` | 导出私聊聊天记录 |
+| WebSocket `/ws/private/:private_chat_id` | 实时发送/接收私聊消息 |
 
 ####12.7.6 依赖的数据表
 
 - `messages` — 消息内容
-- `message_recipients` — 消息接收者映射
+- `private_chats` — 私聊会话（`user1_id` / `user2_id`）
 
 ---
 
@@ -1312,15 +1359,15 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 |-----|------|
 | `GET /api/rooms/:id/messages` | 获取聊天室历史消息 |
 | `GET /api/rooms/:id/members` | 获取成员列表 |
-| `POST /api/rooms/:id/export` | 导出聊天室聊天记录 |
+| `GET /api/rooms/:id/export` | 导出聊天室聊天记录 |
 | WebSocket `room_message` | 实时发送/接收聊天室消息 |
 | WebSocket `room_message_recall` | 撤回聊天室消息 |
-| WebSocket `room_message_delete` | 删除聊天室消息（管理员） |
+| WebSocket `room_message_delete` | 删除聊天室消息（群主/群内管理员） |
 
 ####12.8.6 依赖的数据表
 
-- `chat_rooms` — 聊天室信息
-- `chat_room_members` — 成员关联
+- `rooms` — 聊天室信息
+- `room_members` — 成员关联及群内角色
 - `messages` — 消息内容
 
 ---
@@ -1362,18 +1409,20 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 
 ####12.9.4 依赖的数据表
 
-- `chat_rooms` — 新增聊天室记录
-- `chat_room_members` — 创建者自动成为成员
+- `rooms` — 新增聊天室记录
+- `room_members` — 创建者自动成为成员，角色为 `founder`
 - `room_invites` — 不公开房间后续邀请记录
 
-####12.9.5 创建者邀请用户（不公开房间）
+####12.9.5 群主/群内管理员邀请用户
 
-1. 房间创建者进入聊天室页面
+1. 房间群主或群内管理员进入聊天室页面
 2. 标题栏显示绿色「邀请」按钮
 3. 点击「邀请」→ 弹出用户选择框，候选列表来自 `/api/rooms/invitable-users`
 4. 选择用户并点击「发送邀请」→ 调用 `POST /api/rooms/{room_id}/invites`
 5. 对方在线或离线均可收到邀请；登录后可在用户列表面板的「邀请」入口看到待处理邀请
 6. 对方点击「同意」→ 加入房间；点击「拒绝」→ 不加入
+
+> 邀请无需管理员二次审批；被邀请人的接受/拒绝即为最终结果。
 
 ---
 
@@ -1408,20 +1457,23 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 | 界面元素 | 触发动作 | 后端 API | 数据表 |
 |----------|----------|----------|--------|
 | 登录表单提交 | 登录 | `POST /api/auth/login` | `users`, `login_sessions` |
-| 注册表单提交 | 注册 | `POST /api/auth/register` | `users` |
-| 退出按钮点击 | 登出 | `POST /api/auth/logout` | `login_sessions` |
-| 在线会话列表加载 | 展示活跃会话（按终端粒度） | `GET /api/sessions/active` | `users`, `active_sessions`, `login_sessions` |
-| 点击用户项 | 打开私聊 | `GET /api/messages/private?user_id=:id` | `messages`, `message_recipients` |
-| 聊天室列表加载 | 展示聊天室 | `GET /api/rooms` | `chat_rooms`, `chat_room_members` |
-| 点击聊天室项 | 打开聊天室 | `GET /api/rooms/:id/messages` | `messages`, `chat_rooms` |
-| 创建聊天室提交 | 创建聊天室 | `POST /api/rooms` | `chat_rooms`, `chat_room_members` |
-| 点击 👥 成员按钮 | 查看成员 | `GET /api/rooms/:id/members` | `chat_room_members`, `users` |
-| 发送消息（私聊） | 发送私聊 | WebSocket `private_message` | `messages`, `message_recipients` |
-| 发送消息（聊天室） | 发送群消息 | WebSocket `room_message` | `messages` |
-| 撤回消息 | 撤回 | WebSocket `*_recall` | `messages` |
-| 删除消息 | 删除 | WebSocket `*_delete` | `messages` |
-| 上传文件 | 发送文件 | `POST /api/files/upload` | 文件系统 |
-| 导出聊天记录 | 下载记录 | `POST /api/*/export` | — |
+| 注册表单提交 | 注册 | `POST /api/auth/register` | `users`, `login_sessions` |
+| 退出按钮点击 | 登出 | `POST /api/sessions/logout` | `login_sessions` |
+| 在线会话列表加载 | 展示活跃会话（按终端粒度） | `GET /api/sessions/active` | `users`, `login_sessions` |
+| 展开用户终端 | 查看终端详情 | `GET /api/sessions/active/:user_id/terminals` | `login_sessions` |
+| 点击用户项 | 打开私聊 | `GET /api/private/:target_user_id` | `private_chats` |
+| 聊天室列表加载 | 展示聊天室 | `GET /api/rooms` | `rooms`, `room_members` |
+| 点击聊天室项 | 打开聊天室 | `GET /api/messages/room/:id` | `messages`, `rooms` |
+| 创建聊天室提交 | 创建聊天室 | `POST /api/rooms` | `rooms`, `room_members` |
+| 点击 👥 成员按钮 | 查看成员 | `GET /api/rooms/:id/members` | `room_members`, `users` |
+| 群主设置管理员 | 设置/取消管理员 | `PUT /api/rooms/:id/members/:user_id/role` | `room_members` |
+| 群主/管理员邀请 | 发送邀请 | `POST /api/rooms/:id/invites` | `room_invites` |
+| 被邀请人处理 | 同意/拒绝邀请 | `POST /api/rooms/invites/:id/accept` / `reject` | `room_invites`, `room_members` |
+| 发送消息（私聊） | 发送私聊 | WebSocket `/ws/private/{private_chat_id}` | `messages` |
+| 发送消息（聊天室） | 发送群消息 | WebSocket `/ws/room/{room_id}` | `messages` |
+| 删除消息 | 删除 | WebSocket `delete_message` / `DELETE /api/messages/:id` | `messages` |
+| 上传文件 | 发送文件 | `POST /api/messages/upload` | `attachments` + 文件系统 |
+| 导出聊天记录 | 下载记录 | `GET /api/rooms/:id/export` 等 | — |
 
 ---
 
@@ -1445,16 +1497,19 @@ start D:\chat_room\demo\index.html
 
 #### 12.13.1 差异对照表
 
-| 功能 | demo 原型 | 当前 Vue 前端 | 修改方案 |
-|------|-----------|-------------|---------|
-| 侧边栏 | 侧边栏有"用户列表 + 聊天室"两个 Tab，可切换 | 只有"频道列表/系统设置"菜单项 | 恢复"用户列表"和"聊天室"两个 Tab 结构 |
-| 在线用户列表 | 按终端粒度展示，用户后标注 `[PC IP]` / `[手机 IP]` | ⚠️ 无此功能 | 实现在线会话列表，按终端展示 `[终端类型 IP地址]` |
-| 聊天室"离线"标签 | 无 | 频道顶部显示"实时/离线"（误用 WebSocket 连接状态） | 移除离线标签，展示"在线人数"即可 |
-| 发送文件 | 输入框左侧有"📎"按钮 | ⚠️ 无此功能 | 添加文件上传按钮 |
-| 导出聊天记录 | 标题栏有"📥"按钮 | ⚠️ 无此功能 | 添加导出按钮（后端已有 `GET /api/rooms/{room_id}/export`） |
-| 成员列表 | 标题栏有"👥"按钮 | ⚠️ 无此功能 | 添加成员列表按钮（后端已有 `GET /api/rooms/{room_id}/members`） |
-| 欢迎页 | 默认展示欢迎页 | 进入后直接展示频道列表 | 保留欢迎页面，点击频道/用户后才进入聊天 |
-| 多终端 | 同一用户可多终端在线（PC/手机） | 单用户仅一个 WS 连接 | 需要后端支持多终端，详见 12.13.3 |
+> 下表为更新后的当前实现状态（2026-12-11）。
+
+| 功能 | demo 原型 | 当前 Vue 前端 | 状态 |
+|------|-----------|-------------|------|
+| 侧边栏 | 侧边栏有"用户列表 + 聊天室"两个 Tab，可切换 | `AppLayout.vue` 提供"用户列表 / 聊天室"两个 Tab | ✅ 已实现 |
+| 在线用户列表 | 按终端粒度展示，用户后标注 `[PC IP]` / `[手机 IP]` | 显示 `N 个终端`，点击展开 `[终端类型 IP]`；本人 IP 完整、他人脱敏 | ✅ 已实现 |
+| 聊天室"离线"标签 | 无 | 标题栏展示"成员数 / 在线人数"，不再显示 WebSocket 连接状态 | ✅ 已实现 |
+| 发送文件 | 输入框左侧有"📎"按钮 | 输入框左侧 📎 上传，上传后发送文件消息 | ✅ 已实现 |
+| 导出聊天记录 | 标题栏有"📥"按钮 | 标题栏 📥 调用 `GET /api/rooms/{room_id}/export` | ✅ 已实现 |
+| 成员列表 | 标题栏有"👥"按钮 | 标题栏 👥 打开成员列表，群主可设置/取消管理员 | ✅ 已实现 |
+| 邀请成员 | 群主/管理员可邀请 | 标题栏"邀请"按钮，调用 `/api/rooms/{room_id}/invites` | ✅ 已实现 |
+| 欢迎页 | 默认展示欢迎页 | 路由 `/` 为 `Welcome.vue`，点击会话后才进入聊天 | ✅ 已实现 |
+| 多终端 | 同一用户可多终端在线（PC/手机） | 支持多终端，详见 12.13.3 | ✅ 已实现 |
 
 #### 12.13.2 前端修改方案（对照 demo）
 
@@ -1496,14 +1551,15 @@ start D:\chat_room\demo\index.html
 - 在线用户列表按终端粒度展示，用户可显示多行（多个 IP）
 - 用户头像后标注 `[PC IP]` 或 `[手机 IP]`，多个终端时显示 IP 地址来区分
 
-**需要新增的后端支持：**
+**后端支持（已实现）：**
 
 | API | 作用 |
 |-----|------|
 | `GET /api/sessions/active` | 返回所有活跃会话列表（按会话粒度，含终端类型/IP） |
-| `POST /api/auth/logout` | 退出登录并删除当前会话 |
+| `GET /api/sessions/active/{user_id}/terminals` | 返回指定用户的终端详情（他人 IP 脱敏） |
+| `POST /api/sessions/logout` | 退出当前终端（携带 `session_id`）或全部终端（不携带） |
+| `POST /api/auth/refresh` | 刷新当前终端 Token，沿用同一登录会话 |
 | `login_sessions` 表 | 记录登录会话（含 user_id, ip, terminal_type, is_active, created_at, expires_at） |
-| `active_sessions` 表/视图 | 在线会话实时视图（由 login_sessions 聚合得到） |
 
 **WebSocket 连接模型修改：**
 - `websocket/manager.py` 需要从 `active_connections[user_id]`（单连接）改为 `active_connections[user_id] -> list[Connection]`（多连接列表）
@@ -1521,7 +1577,7 @@ start D:\chat_room\demo\index.html
 | WebSocket 建立连接 | 从 JWT token 中获取 `session_id`，更新对应会话 `is_active = True`、`last_seen_at = now` 并清除 `last_disconnected_at`；聊天连接与全局通知连接均适用 | 保证任一实时通道活跃时会话在线 |
 | WebSocket 心跳 | 收到该连接有效 `ping`/`pong` 时更新 `last_pong` 与对应会话 `last_seen_at` | 心跳必须按 `conn_id` / `session_id` 精确更新 |
 | WebSocket 断开 | 该 `session_id` 的最后一个连接断开时记录 `last_disconnected_at`，不立即置离线；后台同步超过 180s 宽限期后置为 `False` | 避免页面切换、短暂断线或 3 秒自动重连期间误下线 |
-| 主动退出登录 | 精确失效 JWT 中的当前 `session_id`；若同一 `(归一化IP, terminal_type)` 存在多次登录记录，则一并失效，并仅关闭该终端的 WebSocket 连接 | 调用 `POST /api/sessions/logout`；无 `session_id` 时兼容旧逻辑退出全部终端 |
+| 主动退出登录 | 精确失效 JWT 中的当前 `session_id`，并仅关闭该会话的 WebSocket 连接；同一 IP / 终端类型的其他浏览器实例不受影响 | 调用 `POST /api/sessions/logout`；无 `session_id` 时兼容旧逻辑退出全部终端 |
 | 查询活跃会话（`GET /api/sessions/active`） | 先检查 `expires_at`，已过期则自动置为 `False` | 防止 Token 过期但 WS 连接仍活跃的异常状态 |
 | 后端启动 | 清空内存连接后同步一次；仅将最后断开/最近在线时间已超过 180s 宽限期的历史 active 会话置为 `False` | 避免重启后假在线，同时保留宽限期内的合法重连窗口 |
 | 周期同步 | 每 70 秒比较数据库 active 会话的 `session_id` 与 WebSocket 在线会话集合；无连接且超过 180s 宽限期的会话置为 `False` | 多终端按会话粒度判定，不因同一用户另一终端在线而整体保活 |
@@ -1556,10 +1612,10 @@ start D:\chat_room\demo\index.html
 - 模态框标题："成员列表"
 - 成员展示内容：
   - 成员头像（可使用默认头像）
-  - 成员用户名
-  - 成员角色标识（创始人/管理员/成员）
-  - 加入时间
-- 分页或滚动加载（成员数量较多时）
+  - 成员昵称（无昵称时显示用户名）
+  - 成员角色标识（群主/管理员；普通成员不显示标签）
+- 群主查看成员时，普通成员和管理员行尾显示「设为管理员」/「取消管理员」操作
+- 按加入时间排序，成员数量较多时弹窗内滚动
 - 关闭按钮 + 点击弹窗外部关闭
 
 #### 13.1.4 API调用
@@ -1568,9 +1624,9 @@ start D:\chat_room\demo\index.html
 
 #### 13.1.5 数据展示示例
 `
-👤 张三 (创始人) - 加入于 2026-11-01
-👤 李四 (管理员) - 加入于 2026-11-02
-👤 王五 (成员) - 加入于 2026-11-03
+👤 张三  [群主]
+👤 李四  [管理员]        取消管理员
+👤 王五                   设为管理员
 `
 
 #### 13.1.6 错误处理
@@ -1752,46 +1808,56 @@ const config = {
 | -------------------------------------------------- | ---- | -------------- |
 | /api/auth/login                                    | POST | 登录             |
 | /api/auth/register                                 | POST | 注册             |
-| /api/auth/logout                                   | POST | 退出登录           |
-| /api/auth/send_code                                | POST | 发送邮箱验证码       |
-| /api/auth/login_code                               | POST | 验证码登录          |
-| /api/auth/refresh                                  | POST | 刷新Token        |
-| /api/users/online                                     | GET  | 在线用户列表        |
+| /api/auth/me                                       | GET  | 获取当前用户         |
+| /api/auth/me                                       | PUT  | 更新当前用户         |
+| /api/auth/refresh                                  | POST | 刷新当前终端 Token   |
+| /api/sessions/active                               | GET  | 活跃会话列表（按终端粒度） |
+| /api/sessions/active/{user_id}/terminals           | GET  | 指定用户的终端详情      |
+| /api/sessions/logout                               | POST | 退出当前终端         |
 | /api/rooms                                     | GET  | 聊天室列表          |
 | /api/rooms                                   | POST | 创建聊天室          |
-| /api/rooms/{room_id}/apply                                 | POST | 加入聊天室          |
-| /api/rooms/{room_id}/members                          | GET  | 获取聊天室成员        |
-| /api/rooms/{room_id}/messages                         | GET  | 获取聊天室历史消息      |
-| /api/rooms/{room_id}/applications                    | GET  | 获取聊天室入群申请列表   |
-| /api/rooms/{room_id}/apply                            | POST | 申请加入聊天室       |
-| /api/rooms/{room_id}/applications/{application_id}     | POST | 处理入群申请         |
-| /api/rooms/{room_id}/export                           | GET  | 导出聊天室聊天记录     |
+| /api/rooms/{room_id}/join                          | POST | 直接加入公开聊天室      |
 | /api/rooms/{room_id}/leave                         | POST | 用户主动退群         |
-| /api/private/{user_id}                               | GET  | 获取私聊会话信息       |
-| /api/private/{user_id}/messages                      | GET  | 获取私聊历史消息       |
-| /api/messages/room/{room_id}/index                    | GET  | 获取群聊消息索引列表    |
-| /api/messages/private/{user_id}/index                 | GET  | 获取私聊消息索引列表    |
-| /api/messages/room/{room_id}/read                     | POST | 已读群聊消息         |
-| /api/messages/private/{user_id}/read                  | POST | 已读私聊消息         |
-| /api/rooms/{room_id}/files                                  | POST | 上传文件           |
-| /api/files/{file_id}                                 | GET  | 下载文件            |
-| /api/private/{user_id}                        | DELETE | 删除私聊会话        |
+| /api/rooms/{room_id}/members                          | GET  | 获取聊天室成员        |
+| /api/rooms/{room_id}/members/{user_id}                | DELETE | 移除成员           |
+| /api/rooms/{room_id}/members/{user_id}/role           | PUT  | 设置/取消群内管理员    |
+| /api/rooms/invitable-users                           | GET  | 可邀请用户列表        |
+| /api/rooms/{room_id}/invites                         | POST | 创建房间邀请         |
+| /api/rooms/invites                                   | GET  | 我的待处理邀请        |
+| /api/rooms/invites/{invite_id}/accept                | POST | 接受邀请           |
+| /api/rooms/invites/{invite_id}/reject                | POST | 拒绝邀请           |
+| /api/messages/room/{room_id}                         | GET  | 获取聊天室历史消息      |
+| /api/rooms/{room_id}/export                           | GET  | 导出聊天室聊天记录     |
+| /api/messages                                       | POST | 发送聊天室消息        |
+| /api/messages/search                                | GET  | 搜索消息           |
+| /api/messages/{message_id}                          | DELETE | 删除消息          |
+| /api/messages/{message_id}/pin                      | POST | 置顶/取消置顶        |
+| /api/messages/upload                                | POST | 上传文件           |
+| /api/messages/files/{attachment_id}/info            | GET  | 文件信息           |
+| /api/messages/files/{attachment_id}/download        | GET  | 下载文件           |
+| /api/private/{target_user_id}                       | GET  | 获取私聊会话信息       |
+| /api/private/{target_user_id}/export                | GET  | 导出私聊聊天记录       |
 
 #### 15.5.3 WebSocket 消息
 
-| 事件                  | 方向 | 说明             |
-| ------------------- | -- | -------------- |
-| connect             | →  | 建立连接           |
-| auth                | →  | 认证 token        |
-| online_users        | ←  | 在线用户列表更新      |
-| private_message     | ↔  | 私聊消息           |
-| room_message        | ↔  | 群聊消息           |
-| room_application    | ←  | 入群申请通知        |
-| application_result  | ←  | 入群申请审批结果      |
-| user_join_room      | ←  | 用户加入聊天室       |
-| user_leave_room     | ←  | 用户离开聊天室       |
-| message_read        | ←  | 消息已读通知        |
-| disconnect          | ←  | 断开连接           |
+| 事件 | 方向 | 说明 |
+|------|------|------|
+| `connected` | S→C | 连接成功（含 `conn_id`、`online_count`） |
+| `ping` / `pong` | C→S / S→C | 心跳请求与响应 |
+| `new_message` | S→C | 新消息广播（聊天室/私聊统一） |
+| `private_message` | C→S | 私聊消息别名（兼容旧版） |
+| `typing` / `stop_typing` | C→S | 输入中 / 停止输入状态 |
+| `read` | C→S | 已读回执 |
+| `edit_message` | C→S | 编辑消息 |
+| `delete_message` | C→S | 删除消息 |
+| `pin_message` | C→S | 置顶/取消置顶 |
+| `join_room` / `leave_room` | C→S | 加入/离开房间通知 |
+| `message_deleted` | S→C | 消息已删除广播 |
+| `message_pinned` | S→C | 消息已置顶广播 |
+| `new_message_notification` | S→C | 全局未读通知（`/ws/notifications`） |
+| `error` | S→C | 错误消息 |
+
+> 当前实现不推送 `room_application` / `application_result`，因为系统不提供入群申请和审批流程。
 
 
 ##### 14.5.3.1 断线重连机制
@@ -1976,8 +2042,8 @@ uni.onSocketClose(() => {
 
 | 章节 | 模块名称 | 用例前缀 | 覆盖范围 |
 |------|----------|----------|----------|
-| 1 | 用户模块测试用例 | UT | 注册、登录、邮箱验证码、Token刷新、用户登出 |
-| 2 | 聊天室模块测试用例 | RT | 创建/解散聊天室、申请/审批加入、成员管理、消息发送 |
+| 1 | 用户模块测试用例 | UT | 注册、登录、用户资料、用户登出 |
+| 2 | 聊天室模块测试用例 | RT | 创建/解散聊天室、直接加入/邀请加入、群内角色、成员管理、消息发送 |
 | 3 | 私聊模块测试用例 | PT | 发起私聊、私聊消息、私聊历史 |
 | 4 | 文件模块测试用例 | FT | 文件上传、文件下载、文件安全、文件锁与并发 |
 | 5 | WebSocket测试用例 | WT | 连接管理、聊天室/私聊消息、断线重连、消息管理 |
@@ -1994,8 +2060,8 @@ uni.onSocketClose(() => {
 |--------|-----------|---------|
 | 用户注册 | UT-001 ~ UT-009 | 正常注册、重复注册、格式校验、必填字段 |
 | 用户登录 | UT-010 ~ UT-019 | 正常登录、错误密码、未注册、多点登录、终端识别 |
-| 邮箱验证码 | UT-020 ~ UT-028 | 发送验证码、验证、过期、频率限制 |
-| Token刷新 | UT-029 ~ UT-034 | 正常刷新、过期Token刷新、无效Token |
+| 用户资料 | UT-020 ~ UT-028 | 获取/更新资料、昵称显示、邮箱显示 |
+| 登录会话 | UT-029 ~ UT-034 | 活跃会话、终端去重、会话过期、单终端退出 |
 | 用户登出 | UT-035 ~ UT-046 | 正常登出、未登录登出、Token失效、WebSocket断开、重复登出、Token刷新后旧Token失效、登出再登录 |
 
 ### 聊天室模块（RT）
@@ -2003,10 +2069,10 @@ uni.onSocketClose(() => {
 | 测试点 | 用例ID范围 | 主要场景 |
 |--------|-----------|---------|
 | 创建聊天室 | RT-001 ~ RT-007 | 正常创建、重名、名称校验 |
-| 解散聊天室 | RT-008 ~ RT-013 | 正常解散、非创建人解散、解散后操作 |
-| 申请加入 | RT-014 ~ RT-020 | 正常申请、重复申请、拒绝后重申请 |
-| 审批加入 | RT-021 ~ RT-026 | 审批通过/拒绝、非管理员审批 |
-| 成员管理 | RT-027 ~ RT-033 | 移除成员、退出聊天室、转让创建人 |
+| 解散聊天室 | RT-008 ~ RT-013 | 正常解散、非群主/非管理员解散、解散后操作 |
+| 加入与邀请 | RT-014 ~ RT-020 | 公开房间直接加入、不公开房间邀请、重复邀请、接受/拒绝邀请、拒绝后重新邀请 |
+| 群内角色 | RT-021 ~ RT-026 | 群主设置/取消管理员、管理员权限、普通成员越权、群主角色不可修改 |
+| 成员管理 | RT-027 ~ RT-033 | 移除成员、管理员不能移除管理员、退出聊天室、群主不能退出 |
 | 消息发送 | RT-034 ~ RT-038 | 普通消息、文件消息、消息历史 |
 
 ### 私聊模块（PT）
@@ -2130,27 +2196,30 @@ backend/app/
 ├── api/
 │   ├── __init__.py      # 路由聚合
 │   ├── auth.py          # 认证 API（register/login/me）
-│   ├── room.py          # 聊天室 API（列表/创建/详情/更新/删除/加入/退出/成员）
+│   ├── room.py          # 聊天室 API（列表/创建/详情/更新/删除/加入/退出/成员/邀请/角色）
 │   ├── message.py       # 消息 API（发送/列表/搜索/删除/置顶/上传/下载）
-│   ├── admin.py         # 管理 API（用户/聊天室管理）
+│   ├── private.py       # 私聊 API（会话信息/导出）
+│   ├── sessions.py      # 登录会话 API（活跃会话/终端/登出）
 │   └── ws.py            # WebSocket 路由（薄层：认证 + 连接管理）
 ├── core/
 │   ├── __init__.py
 │   ├── config.py        # Settings（支持环境变量覆盖）
-│   ├── security.py      # JWT + bcrypt + get_current_user/get_current_admin
+│   ├── security.py      # JWT + bcrypt + get_current_user
 │   ├── middleware.py    # RequestLog / RateLimit / GlobalException
 │   └── websocket_manager.py  # 已废弃（委托给 websocket/manager.py）
 ├── crud/
 │   ├── __init__.py
 │   ├── user.py          # 用户 CRUD（含 keyword 搜索等）
-│   ├── room.py          # 聊天室 CRUD（含 count_rooms、批量成员数）
+│   ├── room.py          # 聊天室 CRUD（含成员角色、批量成员数）
+│   ├── room_invite.py   # 房间邀请 CRUD
 │   ├── message.py       # 消息 CRUD（含 create_message 支持 private_chat_id）
 │   ├── private_chat.py  # 私聊 CRUD（含 UniqueConstraint、幂等创建）
 │   └── login_session.py # 登录会话 CRUD（创建/查询/失效）
 ├── models/
 │   ├── __init__.py
-│   ├── user.py          # User（角色/活跃/最后登录）
+│   ├── user.py          # User（活跃状态/最后登录）
 │   ├── room.py          # Room + room_members 关联表
+│   ├── room_invite.py   # RoomInvite（房间邀请记录）
 │   ├── message.py       # Message（聊天室+私聊统一存放）
 │   ├── attachment.py    # Attachment（文件附件元数据）
 │   ├── private_chat.py  # PrivateChat（含 UniqueConstraint）
@@ -2159,16 +2228,16 @@ backend/app/
 │   ├── __init__.py
 │   ├── common.py        # PageResponse 通用分页
 │   ├── user.py          # UserCreate/UserLogin/UserResponse/UserUpdate/TokenResponse
-│   ├── room.py          # RoomCreate/RoomUpdate/RoomResponse/RoomMemberResponse
+│   ├── room.py          # RoomCreate/RoomUpdate/RoomResponse/RoomMemberResponse/RoomMemberRoleUpdate
 │   ├── message.py       # MessageCreate/MessageResponse/AttachmentResponse
 │   └── private_chat.py  # PrivateChatResponse 等
 ├── services/
 │   ├── __init__.py
 │   ├── auth_service.py  # AuthService（注册/登录/资料）
-│   ├── room_service.py  # RoomService（创建/加入/退出/成员/批量响应）
+│   ├── room_service.py  # RoomService（创建/加入/退出/成员角色/邀请/批量响应）
 │   ├── message_service.py # MessageService（发送/列表/搜索/删除/置顶，支持私聊）
 │   ├── file_service.py  # FileService（流式上传/下载/权限）
-│   ├── admin_service.py # AdminService（用户/聊天室/统计）
+│   ├── notification_service.py # NotificationService（全局未读通知）
 │   ├── chat_record_service.py # ChatRecordService（JSONL 聊天记录文件存储）
 │   └── cleanup_service.py # CleanupService（清理/到期提醒/清理通知）
 ├── utils/
@@ -2189,14 +2258,15 @@ backend/app/
 | 路由前缀 | 文件 | 接口列表 |
 |---------|------|---------|
 | `/api/auth` | `api/auth.py` | POST `/register`, POST `/login`, GET `/me`, PUT `/me` |
-| `/api/rooms` | `api/room.py` | GET 列表, POST 创建, GET `/{id}`, PUT `/{id}`, DELETE `/{id}`, POST `/{id}/join`, POST `/{id}/leave`, GET `/{id}/members`, GET `/{id}/export` |
+| `/api/rooms` | `api/room.py` | GET 列表, POST 创建, GET `/invitable-users`, GET `/invites`, GET `/{id}`, PUT `/{id}`, DELETE `/{id}`, POST `/{id}/join`, POST `/{id}/leave`, GET `/{id}/members`, DELETE `/{id}/members/{user_id}`, PUT `/{id}/members/{user_id}/role`, POST `/{id}/invites`, POST `/invites/{invite_id}/accept`, POST `/invites/{invite_id}/reject`, GET `/{id}/export` |
 | `/api/messages` | `api/message.py` | GET `/room/{room_id}`, POST ``（发送）, GET `/search`, DELETE `/{id}`, POST `/{id}/pin`, POST `/upload`, GET `/files/{attachment_id}/info`, GET `/files/{attachment_id}/download` |
-| `/api/admin` | `api/admin.py` | GET `/users`, PUT `/users/{user_id}/status`, GET `/rooms`, PUT `/rooms/{room_id}/status` |
 | `/api/private` | `api/private.py` | GET `/{target_user_id}`, GET `/{target_user_id}/export` |
-| `/api/sessions` | `api/sessions.py` | GET `/active`, POST `/logout` |
+| `/api/sessions` | `api/sessions.py` | GET `/active`, GET `/active/{user_id}/terminals`, POST `/logout` |
 | `/api/health` | `app/__init__.py` | GET ``（健康检查） |
-| `/ws` | `api/ws.py` | WS `/room/{room_id}`, WS `/private/{private_chat_id}`, WS `/{room_id}`（兼容旧版） |
+| `/ws` | `api/ws.py` | WS `/room/{room_id}`, WS `/private/{private_chat_id}`, WS `/notifications`, WS `/{room_id}`（兼容旧版） |
 | `/static` | `app/__init__.py` | 静态文件挂载（UPLOAD_DIR） |
+
+> 当前不存在 `/api/admin/*` 系统管理员路由。
 
 ### 17.4 核心模块分析
 
@@ -2204,10 +2274,10 @@ backend/app/
 |------|------|------|
 | **数据库** | `app/database.py` | SQLAlchemy 引擎、SessionLocal、Base、get_db 依赖注入 |
 | **配置** | `app/core/config.py` | Pydantic Settings，SECRET_KEY/DATABASE_URL/ALLOWED_ORIGINS 支持环境变量覆盖 |
-| **安全** | `app/core/security.py` | bcrypt 密码哈希、JWT 发放/验证、get_current_user/get_current_admin 依赖注入 |
+| **安全** | `app/core/security.py` | bcrypt 密码哈希、JWT 发放/验证、get_current_user 依赖注入 |
 | **中间件** | `app/core/middleware.py` | 请求日志、速率限制（定期清理）、全局异常兜底 |
 | **CRUD 层** | `app/crud/*.py` | 数据访问，不支持业务逻辑 |
-| **Services 层** | `app/services/*.py` | 业务逻辑（认证/聊天室/消息/文件/管理员），HTTP 与 WS 统一走此层 |
+| **Services 层** | `app/services/*.py` | 业务逻辑（认证/聊天室/消息/文件/通知），HTTP 与 WS 统一走此层 |
 | **聊天记录服务** | `app/services/chat_record_service.py` | JSONL 文件存储：写入/读取/统计/清理 |
 | **清理服务** | `app/services/cleanup_service.py` | 定时清理过期记录、到期提醒、清理通知 |
 | **文件锁** | `app/utils/file_lock.py` | 跨平台文件锁（Windows msvcrt / POSIX fcntl） |
@@ -2229,21 +2299,25 @@ backend/app/
 | 速率限制内存无限增长 | 定期清理（5min/10000 条） | ✅ 已修复 |
 | SECRET_KEY 硬编码 | 支持环境变量覆盖 | ✅ 已修复 |
 | 下载无安全头 | 响应带 `X-Content-Type-Options: nosniff` | ✅ 已修复 |
+| 系统级管理员（user/admin） | 已移除，改为群内 `founder/admin/member` 角色 | ✅ 已重构 |
+| 入群申请与管理员审批 | 已移除；公开房间直接加入，不公开房间通过邀请加入 | ✅ 已简化 |
+| 邀请需管理员二次审批 | 已移除；被邀请人接受/拒绝即为最终结果 | ✅ 已简化 |
 
 ### 17.6 数据库模型实现对照
 
 | 模型 | 表名 | 关系/约束 | 说明 |
 |------|------|----------|------|
-| User | `users` | username 唯一、is_active、role | 含角色（user/admin） |
-| Room | `rooms` | owner_id FK、max_members、is_active | 创建者自动为成员 |
-| room_members | `room_members` | 联合主键 (room_id, user_id) | 聊天室成员关联表 |
+| User | `users` | username 唯一、is_active | 无系统级角色 |
+| Room | `rooms` | owner_id FK、max_members、is_active | 创建者自动成为群主 |
+| room_members | `room_members` | 联合主键 (room_id, user_id)、role | 成员关联及群内角色 |
+| RoomInvite | `room_invites` | unique(room_id, invitee_id)、status | 房间邀请记录 |
 | Message | `messages` | 复合索引 (room_id, created_at) | 聊天室+私聊统一存放 |
 | Attachment | `attachments` | message_id FK | 文件附件元数据 |
 | PrivateChat | `private_chats` | UNIQUE(user1_id, user2_id) | 私聊会话 |
 | LoginSession | `login_sessions` | session_id 唯一 | 登录会话记录（含 IP/终端类型/过期时间） |
 
-> 未实现但可能需要的模型：room_applications、user_blocks、message_read_status
-> （原设计中的部分表，在当前实现中通过简化方式处理）
+> 当前不实现 `room_applications`：系统无入群申请与审批流程。
+> `user_blocks`、`message_read_status` 仍为未实现模型。
 
 ### 17.7 当前已完成的代码评审修复项
 
@@ -2298,7 +2372,7 @@ backend/app/
 | **类型安全** | SQLAlchemy ORM + Pydantic schemas + 类型注解 |
 | **实时通信** | WebSocket 双通道（消息 + 在线计数） |
 | **文件上传** | 流式写入 + 扩展白名单 + nosniff 安全头 |
-| **管理员体系** | 角色分离 (user/admin)，独立 admin 路由 |
+| **群内权限体系** | 以房间为边界的三级角色 `founder/admin/member`，不设系统级管理员 |
 | **安全性** | bcrypt + JWT + 环境变量配置 + 速率限制 |
 | **可维护性** | 统一配置（Pydantic Settings）、批量查询优化、代码评审已全部落实 |
 
@@ -2317,9 +2391,9 @@ backend/app/
 |-----|------|
 | `GET /api/sessions/active` | 按用户聚合返回；`terminal_count` 为去重终端数；每项内嵌去重后的 `terminals`，按登录时间倒序 |
 | `GET /api/sessions/active/{user_id}/terminals` | 按终端去重并保留最新登录会话；按登录时间倒序返回 |
-| `POST /api/sessions/logout` | 携带 `session_id` 时，失效同用户同终端的全部会话，并仅关闭对应 WebSocket；无 `session_id` 时兼容旧逻辑退出全部终端；跨用户 `session_id` 返回 404 |
+| `POST /api/sessions/logout` | 携带 `session_id` 时，仅失效该登录会话并仅关闭对应 WebSocket；无 `session_id` 时兼容旧逻辑退出全部终端；`session_id` 与 Token 不匹配或不属于当前用户时返回 401 |
 
-- 查看本人终端返回完整 IP 与 `session_id`；查看他人终端返回脱敏 IP 且不返回 `session_id`
+- 查看本人终端返回完整 IP；查看他人终端返回脱敏 IP；终端列表均不返回 `session_id`
 - `get_current_user` 校验 JWT 中的 `session_id` 是否属于当前用户且仍活跃；不带 `session_id` 的旧 Token 保持兼容
 
 #### 17.10.3 前端展示

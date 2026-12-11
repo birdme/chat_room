@@ -21,6 +21,15 @@ router = APIRouter(prefix="/api/messages", tags=["消息"])
 
 def _raise_message_error(err) -> None:
     msg = err.message
+    code = getattr(err, "error_code", "")
+    if code in ("MSG_001", "MSG_003"):
+        raise HTTPException(status_code=404, detail=msg)
+    if code in ("MSG_002", "MSG_004"):
+        raise HTTPException(status_code=403, detail=msg)
+    if code in ("FILE_001", "FILE_005"):
+        raise HTTPException(status_code=404, detail=msg)
+    if code == "FILE_002":
+        raise HTTPException(status_code=403, detail=msg)
     if "不存在" in msg:
         raise HTTPException(status_code=404, detail=msg)
     if "无权" in msg:
@@ -110,7 +119,7 @@ async def upload_file(file: UploadFile = File(...),
         )
     except FileServiceError as e:
         _raise_message_error(e)
-    return {"message": "上传成功", "file": att.filename}
+    return {"message": "上传成功", "file": att.original_name}
 
 
 @router.get("/files/{attachment_id}/info", response_model=dict)
