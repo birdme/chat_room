@@ -19,7 +19,7 @@
           v-if="is_room_owner"
           type="success"
           size="small"
-          @click="showInviteUser = true"
+          @click="openInviteDialog"
         >
           邀请
         </el-button>
@@ -154,10 +154,16 @@ const invite_user_id = ref(null)
 const invitable_users = ref([])
 const file_input_ref = ref(null)
 
+const openInviteDialog = async () => {
+  showInviteUser.value = true
+  invite_user_id.value = null
+  await fetchMembers()
+  await fetchInvitableUsers()
+}
+
 const openMembersDialog = async () => {
   showMembers.value = true
   await fetchMembers()
-  if (is_room_owner.value) await fetchInvitableUsers()
 }
 
 const fetchInvitableUsers = async () => {
