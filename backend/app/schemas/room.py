@@ -53,15 +53,7 @@ class RoomResponse(BaseModel):
     is_active: bool
     member_count: int = 0
     online_count: int = 0
-    created_at: str
-    updated_at: str
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
 
     model_config = {"from_attributes": True}
-
-    @classmethod
-    def model_validate(cls, obj: Any) -> "RoomResponse":
-        if hasattr(obj, "created_at") and isinstance(obj.created_at, datetime):
-            obj.created_at = obj.created_at.isoformat()
-        if hasattr(obj, "updated_at") and isinstance(obj.updated_at, datetime):
-            obj.updated_at = obj.updated_at.isoformat()
-        return super().model_validate(obj)

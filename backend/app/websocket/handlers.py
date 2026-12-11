@@ -52,8 +52,11 @@ async def handle_message(raw_data: str, user_id: int, scope: dict, db: Session):
 
 
 async def _handle_ping(data: dict, user_id: int, scope: dict, db: Session):
-    """心跳回应"""
-    manager.update_pong(user_id)
+    """心跳回应；使用客户端提供的 conn_id（没有则使用连接作用域）"""
+    conn_id = data.get("conn_id")
+    if conn_id is None:
+        conn_id = scope.get("conn_id")
+    manager.update_pong(user_id, conn_id=conn_id)
     await manager.send_personal_message({"type": "pong"}, user_id)
 
 

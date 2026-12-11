@@ -89,6 +89,8 @@ const online = ref(true)
 const file_input_ref = ref(null)
 
 let ws = null
+let heartbeatTimer = null
+let wsConnId = 0
 let isUnmounted = false
 
 const avatarColors = ['#409eff', '#67c23a', '#e6a23c', '#f56c6c', '#909399', '#9254de', '#36a3f7']
@@ -144,13 +146,31 @@ const getWebSocketUrl = (chatId) => {
   return `${proto}//${location.host}/ws/private/${chatId}?token=${token}`
 }
 
+const startHeartbeat = () => {
+  stopHeartbeat()
+  heartbeatTimer = setInterval(() => {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "ping", conn_id: wsConnId }))
+    }
+  }, 25000)
+}
+
+const stopHeartbeat = () => {
+  if (heartbeatTimer) {
+    clearInterval(heartbeatTimer)
+    heartbeatTimer = null
+  }
+}
+
 const connectWebSocket = (chatId) => {
   disconnectWebSocket()
   const url = getWebSocketUrl(chatId)
   ws = new WebSocket(url)
+  wsConnId = Date.now()
 
   ws.onopen = () => {
     online.value = true
+    startHeartbeat()
   }
 
   ws.onmessage = (event) => {
@@ -164,6 +184,7 @@ const connectWebSocket = (chatId) => {
 
   ws.onclose = () => {
     online.value = false
+    stopHeartbeat()
     // 组件卸载后不再重连
     const current = private_chat_id.value
     if (current && !isUnmounted) {
@@ -177,6 +198,7 @@ const connectWebSocket = (chatId) => {
 }
 
 const disconnectWebSocket = () => {
+  stopHeartbeat()
   if (ws) {
     ws.onclose = null
     ws.close()
@@ -187,6 +209,7 @@ const disconnectWebSocket = () => {
 const handleWsMessage = (data) => {
   switch (data.type) {
     case "connected":
+      wsConnId = data.conn_id ?? wsConnId
       online.value = true
       break
     case "new_message": {
@@ -205,6 +228,9 @@ const handleWsMessage = (data) => {
       }
       break
     }
+    case "pong":
+      break
+
     case "error":
       ElMessage.warning(data.message || "WebSocket 错误")
       break

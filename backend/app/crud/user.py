@@ -52,7 +52,7 @@ def create_user(db: Session, username: str, password: str, nickname: str,
         nickname=nickname,
         email=email,
         avatar=avatar,
-        last_login=datetime.now(timezone.utc),
+        last_login=datetime.utcnow(),
     )
     db.add(user)
     db.commit()
@@ -77,7 +77,7 @@ def update_user(db: Session, user_id: int, **kwargs) -> Optional[User]:
 def update_last_login(db: Session, user_id: int) -> Optional[User]:
     user = get_user(db, user_id)
     if user:
-        user.last_login = datetime.now(timezone.utc)
+        user.last_login = datetime.utcnow()
         db.commit()
         db.refresh(user)
     return user

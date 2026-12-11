@@ -1,19 +1,25 @@
 """
 登录会话 API 路由
 """
-from typing import List, Optional
+from datetime import datetime
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.core.security import get_current_active_user, get_current_session_id
+from app.core.security import get_current_active_user
 from app.models.user import User
 from app.crud.login_session import (
     get_active_sessions,
     get_active_sessions_by_user,
     deactivate_user_sessions,
+    get_session_by_session_id,
+    terminal_key,
 )
 from app.websocket.manager import manager
+
+from app.core.config import settings
+from jose import jwt, JWTError
 
 router = APIRouter(prefix="/api/sessions", tags=["会话"])
 
@@ -26,13 +32,17 @@ def get_active_sessions_api(
 ):
     """
     获取所有活跃会话列表（含用户信息与终端数）
-    默认按用户粒度返回；同一用户多个终端时，仅返回终端数。
-    展开用户后可按用户查询终端详情，终端信息包含类型和 IP。
+    按用户粒度返回。同一用户存在多个活跃登录会话时，仅返回实际终端数。
+    终端按 (IP, 终端类型) 去重，避免同一浏览器反复登录产生重复终端。
+    仅由数据库会话状态决定展示结果；WS 同步在应用启动和连接生命周期中处理，
+    避免 HTTP 登录会话因暂时没有 WebSocket 连接而被误判离线。
     """
     sessions = get_active_sessions(db)
     result = []
+    user_index: dict[int, dict] = {}
     for s in sessions:
-        user = next((item for item in result if item["user_id"] == s.user_id), None)
+        key = terminal_key(s)
+        user = user_index.get(s.user_id)
         if user is None:
             user = {
                 "user_id": s.user_id,
@@ -40,10 +50,46 @@ def get_active_sessions_api(
                 "nickname": s.nickname,
                 "is_online": True,
                 "terminal_count": 1,
+                "terminals": [],
+                "_terminal_keys": {key},
+                "_latest_terminals": {key: s},
             }
+            user_index[s.user_id] = user
             result.append(user)
         else:
-            user["terminal_count"] += 1
+            latest = user["_latest_terminals"].get(key)
+            if latest is not None:
+                if (
+                    (s.created_at is not None and latest.created_at is None)
+                    or (
+                        s.created_at is not None
+                        and latest.created_at is not None
+                        and s.created_at > latest.created_at
+                    )
+                ):
+                    user["_latest_terminals"][key] = s
+            else:
+                user["_latest_terminals"][key] = s
+                user["terminal_count"] += 1
+    for user in result:
+        is_self = user["user_id"] == current_user.id
+        user["terminals"] = [
+            {
+                "user_id": s.user_id,
+                "username": s.username,
+                "nickname": s.nickname,
+                "ip": s.ip if is_self else _mask_ip(s.ip),
+                "terminal_type": s.terminal_type,
+                "connected_at": s.created_at.isoformat() if s.created_at else None,
+            }
+            for s in sorted(
+                user["_latest_terminals"].values(),
+                key=lambda item: item.created_at or datetime.min,
+                reverse=True,
+            )
+        ]
+        user.pop("_terminal_keys", None)
+        user.pop("_latest_terminals", None)
     return result
 
 
@@ -56,15 +102,30 @@ def get_user_terminals_api(
     """
     获取指定用户的活跃终端详情。
     每个终端包含类型和 IP；查看他人终端时 IP 脱敏。
+    终端按 (IP, 终端类型) 去重；同一终端保留最新会话。
+    仅由数据库会话状态决定展示结果；WS 同步在应用启动和连接生命周期中处理。
     """
     sessions = get_active_sessions_by_user(db, user_id)
     if not sessions:
         raise HTTPException(status_code=404, detail="用户当前无活跃会话")
 
     is_self = user_id == current_user.id
+    latest_by_terminal = {}
+    for s in sessions:
+        key = terminal_key(s)
+        latest = latest_by_terminal.get(key)
+        if latest is None or (s.created_at and not latest.created_at):
+            latest_by_terminal[key] = s
+        elif s.created_at and latest.created_at and s.created_at > latest.created_at:
+            latest_by_terminal[key] = s
+    sessions = sorted(
+        latest_by_terminal.values(),
+        key=lambda item: item.created_at or datetime.min,
+        reverse=True,
+    )
+
     return [
         {
-            "session_id": s.session_id if is_self else "",
             "user_id": s.user_id,
             "username": s.username,
             "nickname": s.nickname,
@@ -93,21 +154,44 @@ async def logout(
     request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
-    session_id: Optional[str] = Depends(get_current_session_id),
+    session_id: Optional[str] = None,
 ):
     """退出当前终端；未携带 session_id 时保持旧行为退出全部终端"""
+    token = request.headers.get("Authorization", "")
+    if token.lower().startswith("bearer "):
+        token = token[7:]
+    if session_id is not None:
+        try:
+            payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        except JWTError:
+            raise HTTPException(status_code=401, detail="无效的令牌")
+        token_session_id = payload.get("session_id")
+        token_user_id = payload.get("sub")
+        if str(session_id) != str(token_session_id) or token_user_id != str(current_user.id):
+            raise HTTPException(status_code=401, detail="会话 ID 与令牌不匹配")
+    target_session_ids: set[str] = set()
     if session_id:
-        from app.crud.login_session import deactivate_session
-        deactivate_session(db, session_id)
+        current_session = get_session_by_session_id(db, session_id)
+        if current_session and current_session.user_id == current_user.id:
+            current_terminal_key = terminal_key(current_session)
+            for row in get_active_sessions_by_user(db, current_user.id):
+                if terminal_key(row) == current_terminal_key:
+                    row.is_active = False
+                    target_session_ids.add(row.session_id)
+            db.commit()
+        else:
+            # 未知或跨用户 session_id 不得允许登出，避免伪造会话 ID 影响他人
+            raise HTTPException(status_code=401, detail="会话不存在或不属于当前用户")
     else:
         deactivate_user_sessions(db, current_user.id)
+        target_session_ids = {None}
     # 同时断开匹配的 WebSocket 连接
     # 异步关闭，避免阻塞 HTTP 响应
     import asyncio
     async def _close_user_connections():
         conns = list(manager.active_connections.get(current_user.id, []))
         for conn in conns:
-            if session_id and conn.get("session_id") != session_id:
+            if target_session_ids and conn.get("session_id") not in target_session_ids:
                 continue
             try:
                 await conn["ws"].close(code=1001, reason="用户已退出登录")

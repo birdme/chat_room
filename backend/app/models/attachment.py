@@ -18,6 +18,6 @@ class Attachment(Base):
     file_path = Column(String(500), nullable=False)
     file_size = Column(Integer, default=0)
     mime_type = Column(String(100), default="")
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.utcnow())
 
     message = relationship("Message", back_populates="attachments")

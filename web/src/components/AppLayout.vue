@@ -674,6 +674,7 @@ watch(
 }
 .user-item, .room-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   padding: 8px 16px;
   cursor: pointer;
@@ -735,9 +736,11 @@ watch(
   text-overflow: ellipsis;
 }
 .terminal-list {
-  width: 100%;
-  padding-left: 46px;
-  padding-right: 16px;
+  flex: 1 1 100%;
+  min-width: 0;
+  margin-left: 46px;
+  margin-right: 16px;
+  padding-left: 0;
   margin-top: 2px;
 }
 .terminal-item {

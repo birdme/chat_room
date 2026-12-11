@@ -10,7 +10,9 @@ import logging
 import os
 
 from app.core.config import settings
-from app.database import init_db
+from app.database import init_db, SessionLocal
+from app.crud.login_session import sync_sessions_with_connections
+from app.websocket.manager import manager
 from app.api import auth_router, room_router, message_router, admin_router, ws_router, private_router, sessions_router
 from app.core.middleware import RequestLogMiddleware, RateLimitMiddleware, GlobalExceptionMiddleware
 from app.services.cleanup_service import CleanupService
@@ -27,19 +29,54 @@ async def _cleanup_task():
         logger.info("[cleanup] 自动清理已禁用")
 
 
+async def _session_sync_loop():
+    """定期将“无实时连接且超过宽限期”的登录会话置为离线。"""
+    while True:
+        await asyncio.sleep(70)
+        try:
+            db = SessionLocal()
+            try:
+                stale_count = sync_sessions_with_connections(
+                    db,
+                    set(manager.active_connections.keys()),
+                )
+                if stale_count:
+                    logger.info(f"[sessions] 清理无实时连接的活跃会话: {stale_count}")
+            finally:
+                db.close()
+        except Exception as exc:
+            logger.warning(f"[sessions] 同步活跃会话失败: {exc}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 启动时：初始化数据库
     init_db()
+    # 后端重启后，内存里的 WS 连接已清空；数据库中残留的 active 会话
+    # 必须同步为离线，避免“已登录但无连接”的假在线状态。
+    try:
+        db = SessionLocal()
+        try:
+            stale_count = sync_sessions_with_connections(db, set())
+            if stale_count:
+                logger.info(f"[sessions] 启动时清理无实时连接的活跃会话: {stale_count}")
+        finally:
+            db.close()
+    except Exception as exc:
+        logger.warning(f"[sessions] 启动清理活跃会话失败: {exc}")
     # 启动清理后台任务
     task = asyncio.create_task(_cleanup_task())
+    session_task = asyncio.create_task(_session_sync_loop())
     yield
-    # 关闭时：取消清理任务
+    # 关闭时：取消后台任务，并等待 WS 连接清理完成
     task.cancel()
-    try:
-        await task
-    except asyncio.CancelledError:
-        pass
+    session_task.cancel()
+    await manager.close_all()
+    for current_task in (task, session_task):
+        try:
+            await current_task
+        except asyncio.CancelledError:
+            pass
 
 
 def create_app() -> FastAPI:

@@ -14,7 +14,7 @@ room_members = Table(
     Base.metadata,
     Column("room_id", Integer, ForeignKey("rooms.id"), primary_key=True),
     Column("user_id", Integer, ForeignKey("users.id"), primary_key=True),
-    Column("joined_at", DateTime, default=lambda: datetime.now(timezone.utc)),
+    Column("joined_at", DateTime, default=lambda: datetime.utcnow()),
 )
 
 
@@ -28,8 +28,8 @@ class Room(Base):
     owner_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     max_members = Column(Integer, default=settings.DEFAULT_MAX_MEMBERS)
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    created_at = Column(DateTime, default=lambda: datetime.utcnow())
+    updated_at = Column(DateTime, default=lambda: datetime.utcnow(), onupdate=lambda: datetime.utcnow())
 
     owner = relationship("User", foreign_keys=[owner_id])
     members = relationship("User", secondary=room_members, back_populates="rooms", lazy="dynamic")

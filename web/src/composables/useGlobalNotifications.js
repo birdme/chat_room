@@ -22,6 +22,7 @@ export function useGlobalNotifications() {
   let ws = null
   let heartbeatTimer = null
   let reconnectTimer = null
+  let wsConnId = 0
   const connected = ref(false)
   let disposed = false
 
@@ -30,6 +31,8 @@ export function useGlobalNotifications() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
     return `${proto}//${location.host}/ws/notifications?token=${token}`
   }
+
+  const currentConnId = () => ws ? wsConnId : null
 
   const clearTimers = () => {
     if (heartbeatTimer) {
@@ -59,12 +62,13 @@ export function useGlobalNotifications() {
     disposed = false
 
     ws = new WebSocket(getWebSocketUrl())
+    wsConnId = Date.now()
 
     ws.onopen = () => {
       connected.value = true
       heartbeatTimer = setInterval(() => {
         if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'ping' }))
+          ws.send(JSON.stringify({ type: 'ping', conn_id: currentConnId() }))
         }
       }, 25000)
     }
@@ -72,7 +76,9 @@ export function useGlobalNotifications() {
     ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data)
-        if (data.type === 'new_message_notification') {
+        if (data.type === 'pong') {
+          // 收到心跳响应，保持连接活跃。
+        } else if (data.type === 'new_message_notification') {
           const message = data.message
           if (!message) return
           if (is_viewing_message_source(message)) return

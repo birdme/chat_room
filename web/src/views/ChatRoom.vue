@@ -190,6 +190,7 @@ const handleInviteUser = async () => {
 
 let ws = null
 let heartbeatTimer = null
+let wsConnId = 0
 let isUnmounted = false
 
 // ---- 工具函数 ----
@@ -320,11 +321,9 @@ const downloadFile = async (msg) => {
 const handleFileUpload = async (e) => {
   const file = e.target.files?.[0]
   if (!file) return
-  
   const formData = new FormData()
   formData.append('file', file)
   formData.append('room_id', room_id.value)
-  
   try {
     await request.post('/messages/upload', formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
@@ -349,6 +348,7 @@ const connectWebSocket = (roomId) => {
 
   const url = getWebSocketUrl(roomId)
   ws = new WebSocket(url)
+  wsConnId = Date.now()
 
   ws.onopen = () => {
     ws_connected.value = true
@@ -391,6 +391,7 @@ const disconnectWebSocket = () => {
 const handleWsMessage = (data) => {
   switch (data.type) {
     case "connected":
+      wsConnId = data.conn_id ?? wsConnId
       online_count.value = data.online_count ?? null
       break
 
@@ -445,7 +446,7 @@ const startHeartbeat = () => {
   stopHeartbeat()
   heartbeatTimer = setInterval(() => {
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "ping" }))
+      ws.send(JSON.stringify({ type: "ping", conn_id: wsConnId }))
     }
   }, 25000)
 }
@@ -655,4 +656,4 @@ watch(
 .chat-actions .el-button + .el-button {
   margin-left: 0;
 }
-</style>
+</style>

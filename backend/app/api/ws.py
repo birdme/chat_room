@@ -108,6 +108,15 @@ async def _handle_notification_connection(
         await websocket.close(code=4001, reason="用户不存在")
         return
 
+    session_id = payload.get("session_id")
+
+    # 通知通道也是登录在线状态的兜底连接；连接建立时应恢复对应会话。
+    if session_id:
+        try:
+            update_session_active(db, session_id, is_active=True)
+        except Exception as e:
+            logger.warning(f"更新会话 {session_id} 活跃状态失败: {e}")
+
     await manager.connect(
         websocket=websocket,
         user_id=user_id,
@@ -116,7 +125,7 @@ async def _handle_notification_connection(
         username=user.username,
         nickname=user.nickname,
         client_info={"ip": websocket.client.host if websocket.client else "unknown"},
-        session_id=payload.get("session_id"),
+        session_id=session_id,
     )
 
     await manager.send_personal_message(
@@ -125,6 +134,7 @@ async def _handle_notification_connection(
             "channel": "notifications",
             "user_id": user_id,
             "nickname": user.nickname,
+            "conn_id": id(websocket),
         },
         user_id,
     )
@@ -139,7 +149,9 @@ async def _handle_notification_connection(
         logger.error(f"通知通道错误 (user={user_id}): {e}", exc_info=True)
     finally:
         manager.disconnect(user_id, conn_id=id(websocket))
-        # 通知通道不承载具体聊天页面状态，断开时不能将登录会话置为离线。
+        # 通知通道是登录在线状态的兜底连接；当用户没有任何 WS 连接时，
+        # 必须同步将登录会话置为离线，否则会话列表会一直显示已登录。
+        _set_session_offline_if_no_ws(db, session_id, user_id)
 
 
 async def _handle_ws_connection(
@@ -225,6 +237,7 @@ async def _handle_ws_connection(
         "private_chat_id": private_chat_id,
         "username": user.username,
         "nickname": user.nickname,
+        "conn_id": id(websocket),
     }
 
     # 发送欢迎消息
@@ -259,10 +272,11 @@ async def _handle_ws_connection(
 
 
 def _set_session_offline_if_no_ws(db: Session, session_id: Optional[str], user_id: int) -> None:
-    """仅当用户所有 WebSocket 连接都断开时，才更新登录会话为离线"""
+    """用户所有 WebSocket 连接都断开时，进入离线判定宽限期。
+
+    具体是否置为离线由后台 70 秒同步任务统一判定，避免网络抖动或
+    客户端 3 秒自动重连期间被立即标为离线。
+    """
     if not session_id or manager.has_notification_connection(user_id):
         return
-    try:
-        update_session_active(db, session_id, is_active=False)
-    except Exception as e:
-        logger.warning(f"更新会话 {session_id} 失效失败: {e}")
+    logger.info(f"用户 {user_id} 的 WebSocket 连接已全部断开，进入离线宽限期")

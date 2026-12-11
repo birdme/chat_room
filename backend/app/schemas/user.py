@@ -57,10 +57,9 @@ class UserResponse(BaseModel):
 
     @classmethod
     def model_validate(cls, obj: Any) -> "UserResponse":
-        if hasattr(obj, "created_at") and isinstance(obj.created_at, datetime):
-            obj.created_at = obj.created_at.isoformat()
-        if hasattr(obj, "updated_at") and isinstance(obj.updated_at, datetime):
-            obj.updated_at = obj.updated_at.isoformat()
+        # model_validate 常在 SQLAlchemy 对象上被调用；不要原地修改 ORM 状态。
+        # 原先直接把 datetime 赋给 DateTime 列，会把后续 UPDATE 里的时间变成
+        # ISO 字符串，导致 SQLite 报“只接受 datetime/date”。
         return super().model_validate(obj)
 
 

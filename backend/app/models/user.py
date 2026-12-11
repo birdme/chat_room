@@ -19,9 +19,9 @@ class User(Base):
     email = Column(String(100), default="")
     role = Column(String(20), default="user")
     is_active = Column(Boolean, default=True)
-    last_login = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
-    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+    last_login = Column(DateTime, default=lambda: datetime.utcnow())
+    created_at = Column(DateTime, default=lambda: datetime.utcnow())
+    updated_at = Column(DateTime, default=lambda: datetime.utcnow(), onupdate=lambda: datetime.utcnow())
 
     messages = relationship("Message", back_populates="sender", lazy="dynamic")
     rooms = relationship("Room", secondary="room_members", back_populates="members")

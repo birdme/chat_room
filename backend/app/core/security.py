@@ -52,6 +52,26 @@ def get_current_user(token: Optional[str] = Depends(oauth2_scheme), db: Session 
     except JWTError:
         return None
     user = db.query(User).filter(User.id == user_id).first()
+    if user is None:
+        return None
+    session_id = payload.get("session_id")
+    if session_id is None:
+        # 兼容不带 session_id 的旧 token（例如 refresh 接口生成的 token）
+        return user
+    from app.models.login_session import LoginSession
+    session = (
+        db.query(LoginSession)
+        .filter(
+            LoginSession.session_id == str(session_id),
+            LoginSession.user_id == user.id,
+            LoginSession.is_active.is_(True),
+        )
+        .first()
+    )
+    if session is None:
+        return None
+    # JWT exp 已完成签名与时间校验；这里不再重复比较数据库时间戳，
+    # 避免 SQLite 返回 naive datetime 与 UTC aware datetime 的比较异常。
     return user
 
 
