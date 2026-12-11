@@ -53,7 +53,10 @@ class RoomService:
         public_rooms = get_rooms(db, skip=skip, limit=limit)
         user_rooms = get_user_rooms(db, user.id)
         public_ids = {room.id for room in public_rooms}
-        rooms = public_rooms + [room for room in user_rooms if room.is_active and room.id not in public_ids]
+        member_private_ids = {room.id for room in user_rooms if room.is_active and room.type == "private"}
+        visible_public = [room for room in public_rooms if room.id not in member_private_ids]
+        visible_private = [room for room in user_rooms if room.is_active and room.id in member_private_ids]
+        rooms = visible_public + visible_private
         return RoomService._batch_to_response(db, rooms)
 
     @staticmethod

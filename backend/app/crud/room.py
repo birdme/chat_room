@@ -123,10 +123,12 @@ def get_room_member_counts(db: Session, room_ids: List[int]) -> Dict[int, int]:
 
 
 def get_user_rooms(db: Session, user_id: int) -> List[Room]:
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        return []
-    return user.rooms.all()
+    return (
+        db.query(Room)
+        .join(room_members, room_members.c.room_id == Room.id)
+        .filter(room_members.c.user_id == user_id)
+        .all()
+    )
 
 
 def is_room_member(db: Session, room_id: int, user_id: int) -> bool:
