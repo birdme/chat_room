@@ -1,10 +1,23 @@
 import { ref, onMounted, onUnmounted } from 'vue'
+import { useRoute } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { useUnreadStore } from '@/stores/unread'
 
 export function useGlobalNotifications() {
+  const route = useRoute()
   const userStore = useUserStore()
   const unreadStore = useUnreadStore()
+
+  const is_viewing_message_source = (message) => {
+    if (!message) return false
+    if (message.room_id != null) {
+      return route.name === 'ChatRoom' && Number(route.params.id) === message.room_id
+    }
+    if (message.private_chat_id != null) {
+      return route.name === 'PrivateChat' && Number(route.params.userId) === message.sender_id
+    }
+    return false
+  }
 
   let ws = null
   let heartbeatTimer = null
@@ -62,6 +75,7 @@ export function useGlobalNotifications() {
         if (data.type === 'new_message_notification') {
           const message = data.message
           if (!message) return
+          if (is_viewing_message_source(message)) return
 
           if (message.room_id != null) {
             unreadStore.increment(`room_${message.room_id}`)
