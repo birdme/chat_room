@@ -146,6 +146,16 @@
               <span class="room-name">{{ room.name }}</span>
               <span class="room-members">{{ room.member_count }}成员 / {{ room.online_count }}在线</span>
             </div>
+            <el-button
+              v-if="room.owner_id === userStore.current_user?.id"
+              type="danger"
+              size="small"
+              circle
+              class="room-delete-btn"
+              @click.stop="handleDeleteRoom(room)"
+            >
+              🗑
+            </el-button>
           </div>
           <div v-if="!channels.length" class="empty-hint">暂无聊天室</div>
         </div>
@@ -310,13 +320,32 @@ const handleCreateRoom = async () => {
     return
   }
   try {
-    await channelApi.create(create_form.value)
+    const room = await channelApi.create(create_form.value)
     ElMessage.success('创建成功')
     showCreateRoom.value = false
     create_form.value = { name: '', description: '', type: 'group' }
     await fetchChannels()
+    if (room?.id) router.push(`/chat/${room.id}`)
   } catch (err) {
     ElMessage.error(err.message || '创建失败')
+  }
+}
+
+const handleDeleteRoom = async (room) => {
+  try {
+    await ElMessageBox.confirm(`确定删除聊天室"${room.name}"？`, '提示', {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
+    await channelApi.delete(room.id)
+    ElMessage.success('删除成功')
+    if (route.path === `/chat/${room.id}`) router.push('/')
+    await fetchChannels()
+  } catch (err) {
+    if (err !== 'cancel') {
+      ElMessage.error(err.message || '删除失败')
+    }
   }
 }
 
@@ -643,6 +672,10 @@ watch(
 .room-item {
   display: flex;
   align-items: center;
+}
+.room-delete-btn {
+  margin-left: 8px;
+  flex-shrink: 0;
 }
 .room-icon {
   font-size: 16px;
