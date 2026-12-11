@@ -31,7 +31,30 @@ def _raise_room_error(err) -> None:
 def list_rooms(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=200),
                db: Session = Depends(get_db),
                current_user: User = Depends(get_current_active_user)):
-    return RoomService.list_rooms(db, skip=skip, limit=limit)
+    return RoomService.list_rooms(db, current_user, skip=skip, limit=limit)
+
+
+@router.get("/invitable-users", response_model=List[RoomMemberResponse])
+def list_invitable_users(db: Session = Depends(get_db),
+                         current_user: User = Depends(get_current_active_user)):
+    """返回可被当前用户邀请进自己房间的用户（排除已有成员）"""
+    from app.crud.user import get_users
+    from app.crud.room import get_user_rooms, is_room_member
+    if current_user.role != "admin":
+        rooms = [r for r in get_user_rooms(db, current_user.id) if r.owner_id == current_user.id]
+        if not rooms:
+            return []
+        owner_room_ids = [r.id for r in rooms]
+    else:
+        owner_room_ids = []
+    result = []
+    for u in get_users(db, limit=500):
+        if u.id == current_user.id:
+            continue
+        if owner_room_ids and all(is_room_member(db, rid, u.id) for rid in owner_room_ids):
+            continue
+        result.append(u)
+    return result
 
 
 @router.get("/invites", response_model=List[RoomInviteResponse])

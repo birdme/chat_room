@@ -12,9 +12,17 @@
           size="small"
           :icon="User"
           circle
-          @click="showMembers = true"
+          @click="openMembersDialog"
           title="成员列表"
         />
+        <el-button
+          v-if="is_room_owner"
+          type="success"
+          size="small"
+          @click="showInviteUser = true"
+        >
+          邀请
+        </el-button>
         <el-button
           type="primary"
           size="small"
@@ -86,6 +94,28 @@
         </div>
       </div>
     </el-dialog>
+
+    <!-- 邀请用户弹窗 -->
+    <el-dialog v-model="showInviteUser" title="邀请用户加入" width="420px">
+      <el-select
+        v-model="invite_user_id"
+        filterable
+        clearable
+        placeholder="选择用户"
+        style="width: 100%"
+      >
+        <el-option
+          v-for="u in invitable_users"
+          :key="u.id"
+          :label="u.nickname || u.username"
+          :value="u.id"
+        />
+      </el-select>
+      <template #footer>
+        <el-button @click="showInviteUser = false">取消</el-button>
+        <el-button type="primary" :disabled="!invite_user_id" @click="handleInviteUser">发送邀请</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -117,7 +147,40 @@ const hasMore = ref(true)
 const loadingMore = ref(false)
 const showMembers = ref(false)
 const members = ref([])
+const room_detail = ref(null)
+const is_room_owner = ref(false)
+const showInviteUser = ref(false)
+const invite_user_id = ref(null)
+const invitable_users = ref([])
 const file_input_ref = ref(null)
+
+const openMembersDialog = async () => {
+  showMembers.value = true
+  await fetchMembers()
+  if (is_room_owner.value) await fetchInvitableUsers()
+}
+
+const fetchInvitableUsers = async () => {
+  try {
+    const res = await request.get("/rooms/invitable-users")
+    const member_ids = new Set(members.value.map((m) => m.id))
+    invitable_users.value = (res || []).filter((u) => !member_ids.has(u.id))
+  } catch {
+    invitable_users.value = []
+  }
+}
+
+const handleInviteUser = async () => {
+  if (!invite_user_id.value) return
+  try {
+    await channelApi.inviteMember(room_id.value, invite_user_id.value)
+    ElMessage.success("邀请已发送")
+    showInviteUser.value = false
+    invite_user_id.value = null
+  } catch (err) {
+    ElMessage.error(err.message || "邀请失败")
+  }
+}
 
 let ws = null
 let heartbeatTimer = null
@@ -433,8 +496,10 @@ const initRoom = async (roomId) => {
     ElMessage.warning(err.message || '加入聊天室失败')
   }
   try {
-  const res = await channelApi.getDetail(roomId)
-    if (res?.name) channel_name.value = res.name
+    const res = await channelApi.getDetail(roomId)
+    room_detail.value = res
+    channel_name.value = res?.name || channel_name.value
+    is_room_owner.value = userStore.current_user?.id === res?.owner_id
   } catch {
     // keep default
   }
@@ -579,5 +644,8 @@ watch(
 .member-name {
   font-size: 14px;
   color: #303133;
+}
+.chat-actions .el-button + .el-button {
+  margin-left: 0;
 }
 </style>

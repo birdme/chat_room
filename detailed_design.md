@@ -348,6 +348,8 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - 请求体: { name, description?, type?, max_members? }
 - 响应 (201): RoomResponse
 - 说明: 创建者自动加入成员表
+- `type=group` 表示公开聊天室，所有用户可加入且列表可见
+- `type=private` 表示不公开聊天室，仅成员可见，非成员不可通过 join 直接加入
 
 #### 5.2.3 获取聊天室详情
 - URL: GET /api/rooms/{room_id}
@@ -371,7 +373,38 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - URL: POST /api/rooms/{room_id}/join
 - 请求头: Authorization: Bearer {token}
 - 响应: { message: "加入成功" }
-- 说明: 已满员返回 400
+- 说明: 公开房间所有用户可加入；不公开房间仅创建者/管理员可直接加入，其他用户需邀请同意后加入；已满员返回 400
+
+#### 5.2.6.1 获取可邀请用户
+- URL: GET /api/rooms/invitable-users
+- 请求头: Authorization: Bearer {token}
+- 响应: [RoomMemberResponse]
+- 说明: 返回当前用户有权邀请的用户；普通创建者必须有自己创建的房间；管理员返回全部用户；排除自己
+
+#### 5.2.6.2 创建房间邀请
+- URL: POST /api/rooms/{room_id}/invites
+- 请求头: Authorization: Bearer {token}
+- 请求体: { invitee_id }
+- 响应 (201): RoomInviteResponse
+- 说明: 仅创建者或管理员可邀请；在线离线用户均可邀请；同一房间同一被邀请人只保留一条记录，重复邀请会重置为 pending
+
+#### 5.2.6.3 获取我的待处理邀请
+- URL: GET /api/rooms/invites
+- 请求头: Authorization: Bearer {token}
+- 响应: [RoomInviteResponse]
+- 说明: 返回当前用户所有 pending 邀请，包含房间名和邀请人昵称
+
+#### 5.2.6.4 同意邀请
+- URL: POST /api/rooms/invites/{invite_id}/accept
+- 请求头: Authorization: Bearer {token}
+- 响应: { message: "已加入聊天室" }
+- 说明: 校验被邀请人、pending 状态、房间有效性和人数；同意后加入成员表
+
+#### 5.2.6.5 拒绝邀请
+- URL: POST /api/rooms/invites/{invite_id}/reject
+- 请求头: Authorization: Bearer {token}
+- 响应: { message: "已拒绝邀请" }
+- 说明: 仅被邀请人可拒绝；拒绝后不加入房间
 
 #### 5.2.7 退出聊天室
 - URL: POST /api/rooms/{room_id}/leave
@@ -776,6 +809,7 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 | v2.4 | 2026-12-03 | **多终端登录 + 私聊功能**：新增 `login_sessions` 表、`GET /api/sessions/active`、WebSocket 多连接、`GET /api/private/{id}` 私聊会话、`PrivateChat.vue` 私聊页面 |
 | v2.5 | 2026-12-08 | **会话生命周期管理**：`expires_at` 过期判断、JWT 携带 `session_id`、WS 连接关联会话状态同步、退出登录失效会话 |
 | v2.6 | 2026-12-11 | **全局未读通知**：新增 `/ws/notifications` 常连通知通道、`new_message_notification` 推送、前端隐藏 Tab 角标提示 |
+| v2.7 | 2026-12-11 | **聊天室公开性与邀请机制**：公开房间自由加入；不公开房间仅创建者邀请、被邀请人同意后加入且仅成员可见；新增 `room_invites` 表与邀请 API |
 
 ## 12. 界面设计与交互说明
 
@@ -1244,6 +1278,8 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 │  │ 请输入聊天室名称     │  │
 │  └────────────────────┘  │
 │  (1-50字)                │
+│  可见性                  │
+│  ○ 公开   ○ 不公开       │
 ├──────────────────────────┤
 │  [取消]          [创建]  │
 └──────────────────────────┘
@@ -1253,9 +1289,10 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 
 1. 点击侧边栏「聊天室」标签页中的 `+` 按钮 → 弹出模态弹窗
 2. 输入聊天室名称（1-50字）
-3. 点击「创建」→ 调用 API 创建聊天室
-4. 创建成功后，弹窗关闭，聊天室列表刷新，自动选中新聊天室
-5. 点击「取消」或 `✕` → 关闭弹窗
+3. 选择可见性：「公开」或「不公开」
+4. 点击「创建」→ 调用 API 创建聊天室
+5. 创建成功后，弹窗关闭，聊天室列表刷新，自动选中新聊天室
+6. 点击「取消」或 `✕` → 关闭弹窗
 
 ####12.9.3 依赖的 API
 
@@ -1267,6 +1304,16 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 
 - `chat_rooms` — 新增聊天室记录
 - `chat_room_members` — 创建者自动成为成员
+- `room_invites` — 不公开房间后续邀请记录
+
+####12.9.5 创建者邀请用户（不公开房间）
+
+1. 房间创建者进入聊天室页面
+2. 标题栏显示绿色「邀请」按钮
+3. 点击「邀请」→ 弹出用户选择框，候选列表来自 `/api/rooms/invitable-users`
+4. 选择用户并点击「发送邀请」→ 调用 `POST /api/rooms/{room_id}/invites`
+5. 对方在线或离线均可收到邀请；登录后可在用户列表面板的「邀请」入口看到待处理邀请
+6. 对方点击「同意」→ 加入房间；点击「拒绝」→ 不加入
 
 ---
 
@@ -1923,7 +1970,7 @@ uni.onSocketClose(() => {
 | 聊天室消息 | WT-008 ~ WT-013 | 发送、接收、撤回、删除 |
 | 私聊消息 | WT-014 ~ WT-018 | 发送、接收、撤回、删除 |
 | 断线重连 | WT-019 ~ WT-024 | 网络断开、重连恢复、消息续发 |
-| 消息管理 | WT-025 ~ WT-030 | 消息已读、未读计数 |
+| 消息管理 | WT-025 ~ WT-035 | 消息已读、未读计数、通知通道 |
 
 ### 安全（ST）
 

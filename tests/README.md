@@ -20,3 +20,4 @@
 当前已完成的用例文档：
 
 - `websocket_notifications.md` — 全局通知通道与未读角标测试
+- `room_invite.md` — 聊天室公开性与邀请机制测试

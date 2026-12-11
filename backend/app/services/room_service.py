@@ -49,8 +49,11 @@ class RoomService:
         return RoomService._to_response(db, room)
 
     @staticmethod
-    def list_rooms(db: Session, skip: int = 0, limit: int = 50) -> List[RoomResponse]:
-        rooms = get_rooms(db, skip=skip, limit=limit)
+    def list_rooms(db: Session, user: User, skip: int = 0, limit: int = 50) -> List[RoomResponse]:
+        public_rooms = get_rooms(db, skip=skip, limit=limit)
+        user_rooms = get_user_rooms(db, user.id)
+        public_ids = {room.id for room in public_rooms}
+        rooms = public_rooms + [room for room in user_rooms if room.is_active and room.id not in public_ids]
         return RoomService._batch_to_response(db, rooms)
 
     @staticmethod
