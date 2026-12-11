@@ -210,9 +210,11 @@ class RoomService:
         """批量转换 Room → RoomResponse，一次性查询所有成员数，避免 N+1"""
         room_ids = [room.id for room in rooms]
         counts = get_room_member_counts(db, room_ids)
+        from app.websocket.manager import manager
         result = []
         for room in rooms:
             resp = RoomResponse.model_validate(room)
             resp.member_count = counts.get(room.id, 0)
+            resp.online_count = manager.get_room_connections(room.id)
             result.append(resp)
         return result

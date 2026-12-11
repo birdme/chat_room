@@ -52,6 +52,7 @@ class RoomResponse(BaseModel):
     max_members: int
     is_active: bool
     member_count: int = 0
+    online_count: int = 0
     created_at: str
     updated_at: str
 

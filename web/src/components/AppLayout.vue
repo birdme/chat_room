@@ -140,7 +140,7 @@
             </el-badge>
             <div class="room-detail">
               <span class="room-name">{{ room.name }}</span>
-              <span class="room-members">{{ room.member_count }}人</span>
+              <span class="room-members">{{ room.member_count }}成员 / {{ room.online_count }}在线</span>
             </div>
           </div>
           <div v-if="!channels.length" class="empty-hint">暂无聊天室</div>
