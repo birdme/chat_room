@@ -1,6 +1,7 @@
 # D:\chat_room\backend\app\core\config.py
 from pydantic_settings import BaseSettings
 from typing import List
+from pydantic import model_validator
 
 
 class Settings(BaseSettings):
@@ -60,12 +61,43 @@ class Settings(BaseSettings):
     # 房间配置
     DEFAULT_MAX_MEMBERS: int = 200
 
+    # WebSocket / 登录会话在线状态时序配置（单位：秒）。
+    # 约束：RECONNECT_INTERVAL_SECONDS < WEBSOCKET_HEARTBEAT_TIMEOUT_SECONDS
+    #       < OFFLINE_GRACE_SECONDS + SESSION_SYNC_INTERVAL_SECONDS。
+    # 前一约束保证断开后能先尝试重连；后一约束保证偶发断线/丢心跳不会被
+    # 下一次会话同步立即判离线。心跳发送间隔必须明显小于超时时间。
+    WEBSOCKET_HEARTBEAT_INTERVAL_SECONDS: int = 25
+    WEBSOCKET_HEARTBEAT_CHECK_INTERVAL_SECONDS: int = 45
+    WEBSOCKET_HEARTBEAT_TIMEOUT_SECONDS: int = 60
+    WEBSOCKET_RECONNECT_INTERVAL_SECONDS: int = 3
+    FRONTEND_WEBSOCKET_HEARTBEAT_INTERVAL_SECONDS: int = 25
+    FRONTEND_WEBSOCKET_RECONNECT_INTERVAL_SECONDS: int = 3
+
+    @model_validator(mode="after")
+    def validate_realtime_time_order(self):
+        """启动时校验实时连接时序，避免错误配置造成抖动误判。"""
+        if self.WEBSOCKET_HEARTBEAT_INTERVAL_SECONDS >= self.WEBSOCKET_HEARTBEAT_TIMEOUT_SECONDS:
+            raise ValueError("WEBSOCKET_HEARTBEAT_INTERVAL_SECONDS must be less than WEBSOCKET_HEARTBEAT_TIMEOUT_SECONDS")
+        if self.WEBSOCKET_HEARTBEAT_CHECK_INTERVAL_SECONDS > self.WEBSOCKET_HEARTBEAT_TIMEOUT_SECONDS:
+            raise ValueError("WEBSOCKET_HEARTBEAT_CHECK_INTERVAL_SECONDS must not exceed WEBSOCKET_HEARTBEAT_TIMEOUT_SECONDS")
+        if self.WEBSOCKET_RECONNECT_INTERVAL_SECONDS >= self.WEBSOCKET_HEARTBEAT_TIMEOUT_SECONDS:
+            raise ValueError("WEBSOCKET_RECONNECT_INTERVAL_SECONDS must be less than WEBSOCKET_HEARTBEAT_TIMEOUT_SECONDS")
+        if self.OFFLINE_GRACE_SECONDS <= self.WEBSOCKET_HEARTBEAT_TIMEOUT_SECONDS:
+            raise ValueError("OFFLINE_GRACE_SECONDS must be greater than WEBSOCKET_HEARTBEAT_TIMEOUT_SECONDS")
+        return self
+
     # 聊天记录清理/保留
     AUTO_CLEANUP_ENABLED: bool = True
     CLEANUP_CHECK_INTERVAL_HOURS: int = 2      # 清理/提醒检查间隔（小时）
     CLEANUP_HOUR: int = 3                      # 每日清理执行时间（凌晨3点）
     RETENTION_DAYS: int = 2                    # 保留天数（超过此天数会删除）
     WARN_BEFORE_EXPIRE_MINUTES: int = 60       # 到期前提前提醒时长（分钟）
+
+    # 登录会话离线宽限期：从“最后断开时间”起算，覆盖网络抖动与自动重连。
+    # 与同步间隔共同覆盖重连窗口；具体时序见上方集中配置注释。
+    OFFLINE_GRACE_SECONDS: int = 180
+    # 登录会话与 WebSocket 在线状态的同步间隔。
+    SESSION_SYNC_INTERVAL_SECONDS: int = 70
 
 
 settings = Settings()

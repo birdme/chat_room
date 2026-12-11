@@ -73,6 +73,7 @@ import { useUserStore } from "@/stores/user"
 import request from "@/api/request"
 import { messageApi } from "@/api/message"
 import { useUnreadStore } from "@/stores/unread"
+import { realtimeConfig } from "@/utils/realtimeConfig"
 
 const route = useRoute()
 const router = useRouter()
@@ -152,7 +153,7 @@ const startHeartbeat = () => {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "ping", conn_id: wsConnId }))
     }
-  }, 25000)
+  }, realtimeConfig.heartbeatIntervalMs)
 }
 
 const stopHeartbeat = () => {
@@ -188,7 +189,7 @@ const connectWebSocket = (chatId) => {
     // 组件卸载后不再重连
     const current = private_chat_id.value
     if (current && !isUnmounted) {
-      setTimeout(() => connectWebSocket(current), 3000)
+      setTimeout(() => connectWebSocket(current), realtimeConfig.reconnectIntervalMs)
     }
   }
 

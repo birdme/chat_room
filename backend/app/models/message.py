@@ -1,9 +1,9 @@
 import json
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, ForeignKey, Index
 from sqlalchemy.orm import relationship
-from datetime import datetime, timezone
 
 from app.database import Base
+from app.utils.time import utc_now
 
 
 class MessageType:
@@ -32,8 +32,8 @@ class Message(Base):
     is_deleted = Column(Boolean, default=False)
     mentions = Column(Text, default="[]", comment="JSON array of mentioned user IDs")
     edit_history = Column(Text, default="[]", comment="JSON array of {content, edited_at}")
-    created_at = Column(DateTime, default=lambda: datetime.utcnow(), index=True)
-    updated_at = Column(DateTime, default=lambda: datetime.utcnow(), onupdate=lambda: datetime.utcnow())
+    created_at = Column(DateTime, default=utc_now, index=True)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     sender = relationship("User", foreign_keys=[sender_id])
     room = relationship("Room", back_populates="messages")

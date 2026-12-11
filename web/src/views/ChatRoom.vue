@@ -122,13 +122,14 @@
 <script setup>
 import { ref, onMounted, onUnmounted, nextTick, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
-import { ElMessage } from "element-plus"
+import { ElMessage, ElMessageBox } from "element-plus"
 import { ArrowLeft, User, Download, Paperclip } from "@element-plus/icons-vue"
 import { useUserStore } from "@/stores/user"
 import { channelApi } from "@/api/channel"
 import { useUnreadStore } from "@/stores/unread"
 import { messageApi } from "@/api/message"
 import request from "@/api/request"
+import { realtimeConfig } from "@/utils/realtimeConfig"
 
 const route = useRoute()
 const router = useRouter()
@@ -370,7 +371,7 @@ const connectWebSocket = (roomId) => {
     // 组件卸载后不再重连
     const current = room_id.value
     if (current && !isUnmounted) {
-      setTimeout(() => connectWebSocket(current), 3000)
+      setTimeout(() => connectWebSocket(current), realtimeConfig.reconnectIntervalMs)
     }
   }
 
@@ -448,7 +449,7 @@ const startHeartbeat = () => {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "ping", conn_id: wsConnId }))
     }
-  }, 25000)
+  }, realtimeConfig.heartbeatIntervalMs)
 }
 
 const stopHeartbeat = () => {

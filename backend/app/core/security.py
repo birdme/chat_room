@@ -70,8 +70,9 @@ def get_current_user(token: Optional[str] = Depends(oauth2_scheme), db: Session 
     )
     if session is None:
         return None
-    # JWT exp 已完成签名与时间校验；这里不再重复比较数据库时间戳，
-    # 避免 SQLite 返回 naive datetime 与 UTC aware datetime 的比较异常。
+    # JWT exp 已完成签名与时间校验。历史实现故意不以数据库 expires_at
+    # 拒绝请求：测试中的 token 可使用显式 expires_delta，与数据库会话
+    # 时间保持独立。会话的过期清理由 CRUD/后台同步统一完成。
     return user
 
 

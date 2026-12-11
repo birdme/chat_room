@@ -1,7 +1,7 @@
 # 📋 项目整体状态总结报告
 
 > 生成日期：2026-11-20
-> 最近更新：全项目状态同步，Web 前端完成度确认
+> 最近更新：2026-12-11，全项目状态同步
 
 ---
 
@@ -39,7 +39,7 @@
 | Schemas         | ✅ 已完成 | user, room, message, private_chat                   |
 | Services        | ✅ 已完成 | auth_service, room_service, message_service, file_service, admin_service |
 | WebSocket       | ✅ 已完成 | manager.py（ConnectionManager）、handlers.py（房间/私聊/心跳分发）、heartbeat.py（自动超时清理）、api/ws.py（令牌认证+路由） |
-| Utils           | ✅ 已完成 | file_lock.py, file_utils.py, response.py, validators.py |
+| Utils           | ✅ 已完成 | file_lock.py, file_utils.py, response.py, time.py, validators.py |
 | Tests           | ❌ 不存在 | 后端测试目录和代码均未创建                            |
 
 ---
@@ -149,3 +149,44 @@
 - 他人终端 IP 自动脱敏，本人可查看完整终端信息
 - JWT 内保留终端 `session_id`；单终端退出只失效该终端，不再踢下同账号其他终端
 - WebSocket 记录终端会话，只有该用户全部连接断开后才更新登录会话离线状态
+
+### 2026-12-11 — R11 过期会话清理事务边界
+- `_deactivate_expired_sessions()` 改为只收集主键并使用 bulk update（`synchronize_session=False`）
+- 清理 commit 不再持有已修改 ORM 行，避免 API 后续读取 `created_at`/`username` 触发隐式刷新
+- 新增回归测试：commit + close 后重新查询的活跃行可直接访问属性，不出现 DetachedInstanceError
+
+### 2026-12-11 — R13 统一 naive UTC 时间函数
+- 新增 `app/utils/time.py::utc_now()`，集中维护数据库 naive UTC 约定
+- `login_session`、`user` 的 CRUD 与各模型默认/更新时间全部移除 `datetime.utcnow()`
+- 全后端 Python 代码不再调用 Python 3.12 起弃用的 `datetime.utcnow()`
+
+### 2026-12-11 — R15 统一 connected 消息协议
+- 房间/私聊 WebSocket 的 `connected` 欢迎消息补充服务端 `conn_id`
+- 通知通道、房间、私聊三类连接现在均返回相同的连接 ID 字段
+- 前端现有 `data.conn_id ?? Date.now()` 消费逻辑将自然使用服务端值；后端心跳仍以 scope 连接 ID 为准
+
+### 2026-12-11 — R16 实时时序配置集中化
+- 后端新增 `WEBSOCKET_HEARTBEAT_*`、`WEBSOCKET_RECONNECT_*` 与前端对应配置字段
+- `ConnectionManager` / `HeartbeatConfig` 和三个前端 WS 消费点均改用集中配置，移除散落的 25/45/60/3 秒字面量
+- Settings 启动校验 `reconnect < heartbeat timeout < offline grace + sync interval`
+- 前端新增 `realtimeConfig.js`，支持 `VITE_WS_*` 环境变量覆盖并做启动时序校验
+
+### 2026-12-11 — 实时连接回归修复
+- 通知通道/房间/私聊的 `connected` 欢迎消息改为只发当前连接，避免同用户多终端互相覆盖 `conn_id`
+- 心跳超时与登出先精确移除连接，随后 handler `finally` 再断开同一 `conn_id` 时直接忽略，避免误删同用户另一终端
+- 新增真实 WebSocket 集成测试，覆盖心跳隔离、会话级同步、单终端登出、过期会话拒绝、`close_all` 清理与宽限期内重连恢复
+- 测试数据库改为文件型 SQLite 并为每个请求/WS 分配独立 Session，模拟生产事务边界
+
+### 2026-12-11 — 前端构建与 lint 修复
+- `web/.eslintrc.cjs`、`web/.eslintignore` 补齐 ESLint 配置，移除对不存在 `web/.gitignore` 的引用
+- 修复 `ChatRoom.vue` 缺失的 `ElMessageBox` 导入
+- Element Plus 改为 `unplugin-vue-components` 按需引入，移除全量组件、全量 CSS 和全量图标注册
+- 主入口仅保留 `ElMessage` / `ElMessageBox` 函数式调用所需样式，`zh-cn` 语言包通过 `ElConfigProvider` 注入
+- `npm run build` 不再出现 500 kB 大 chunk 警告，最大产物由约 1.28 MB 降至约 216 kB
+
+### 2026-12-11 — 实时测试与文档同步
+- 实时相关后端测试统一为 29 项：登录会话 17 项、真实 WebSocket 集成 7 项、心跳/生命周期 5 项
+- 文档补齐 `last_seen_at`、`last_disconnected_at` 字段，宽限期改为从最后断开时间起算 180 秒
+- 明确周期同步按 `session_id` 粒度执行，同一用户其他终端在线不会保住过期终端
+- 补齐 `connected` 欢迎消息、`conn_id` 心跳隔离、WS 关闭码与前端按需引入说明
+- 测试文档补充 ST-017~ST-023、WT-036~WT-037 及自动化测试映射

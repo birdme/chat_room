@@ -3,11 +3,11 @@
 记录用户在不同终端的登录会话
 """
 import uuid
-from datetime import datetime, timezone
 
 from sqlalchemy import Column, Integer, String, Boolean, DateTime
 
 from app.database import Base
+from app.utils.time import utc_now
 
 
 class LoginSession(Base):
@@ -22,5 +22,7 @@ class LoginSession(Base):
     ip = Column(String(50), default="")
     terminal_type = Column(String(20), default="pc")  # pc / mobile
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=lambda: datetime.utcnow())
+    created_at = Column(DateTime, default=utc_now)
+    last_seen_at = Column(DateTime, nullable=True)
+    last_disconnected_at = Column(DateTime, nullable=True)
     expires_at = Column(DateTime, nullable=True)

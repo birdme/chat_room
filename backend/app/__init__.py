@@ -30,15 +30,15 @@ async def _cleanup_task():
 
 
 async def _session_sync_loop():
-    """定期将“无实时连接且超过宽限期”的登录会话置为离线。"""
+    """定期将“无实时连接且超过最后断开宽限期”的登录会话置为离线。"""
     while True:
-        await asyncio.sleep(70)
+        await asyncio.sleep(settings.SESSION_SYNC_INTERVAL_SECONDS)
         try:
             db = SessionLocal()
             try:
                 stale_count = sync_sessions_with_connections(
                     db,
-                    set(manager.active_connections.keys()),
+                    manager.get_online_session_ids(),
                 )
                 if stale_count:
                     logger.info(f"[sessions] 清理无实时连接的活跃会话: {stale_count}")
@@ -53,7 +53,7 @@ async def lifespan(app: FastAPI):
     # 启动时：初始化数据库
     init_db()
     # 后端重启后，内存里的 WS 连接已清空；数据库中残留的 active 会话
-    # 必须同步为离线，避免“已登录但无连接”的假在线状态。
+    # 若没有可在重连窗口内恢复的连接，将由启动同步按宽限期处理。
     try:
         db = SessionLocal()
         try:
@@ -77,6 +77,22 @@ async def lifespan(app: FastAPI):
             await current_task
         except asyncio.CancelledError:
             pass
+    # close_all 已等待连接处理协程进入 finally；这里再显式落库，
+    # 避免 receive 循环尚未退出时清空内存映射导致状态丢失。
+    try:
+        db = SessionLocal()
+        try:
+            stale_count = sync_sessions_with_connections(
+                db,
+                set(),
+                force_offline=True,
+            )
+            if stale_count:
+                logger.info(f"[sessions] 应用关闭时清理活跃会话: {stale_count}")
+        finally:
+            db.close()
+    except Exception as exc:
+        logger.warning(f"[sessions] 应用关闭清理活跃会话失败: {exc}")
 
 
 def create_app() -> FastAPI:

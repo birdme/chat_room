@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
 from app.websocket.manager import manager
+
 from app.models.user import User
 from app.crud.message import get_message
 from app.schemas.message import MessageCreate
@@ -25,9 +26,8 @@ async def handle_message(raw_data: str, user_id: int, scope: dict, db: Session):
     try:
         data = json.loads(raw_data)
     except json.JSONDecodeError:
-        await manager.send_personal_message(
-            {"type": "error", "message": "消息格式错误，需要有效的 JSON"},
-            user_id,
+        await _send_to_connection(
+            scope, {"type": "error", "message": "消息格式错误，需要有效的 JSON"}
         )
         return
 
@@ -35,9 +35,8 @@ async def handle_message(raw_data: str, user_id: int, scope: dict, db: Session):
     handler = _handlers.get(msg_type)
 
     if handler is None:
-        await manager.send_personal_message(
-            {"type": "error", "message": f"未知消息类型: {msg_type}"},
-            user_id,
+        await _send_to_connection(
+            scope, {"type": "error", "message": f"未知消息类型: {msg_type}"}
         )
         return
 
@@ -51,18 +50,39 @@ async def handle_message(raw_data: str, user_id: int, scope: dict, db: Session):
         )
 
 
+async def _send_to_connection(scope: dict, message: dict):
+    conn_id = scope.get("conn_id")
+    conn = (
+        manager.get_connection(scope.get("user_id"), conn_id)
+        if conn_id is not None
+        else None
+    )
+    if conn is None:
+        logger.warning("连接 %s 已不存在，丢弃消息: %s", conn_id, message.get("type"))
+        return
+    try:
+        await conn["ws"].send_text(json.dumps(message, ensure_ascii=False))
+    except Exception as exc:
+        logger.warning("发送消息到连接 %s 失败: %s", conn_id, exc)
+
+
 async def _handle_ping(data: dict, user_id: int, scope: dict, db: Session):
-    """心跳回应；使用客户端提供的 conn_id（没有则使用连接作用域）"""
-    conn_id = data.get("conn_id")
+    """心跳回应；只信任当前连接作用域中的服务端连接 ID"""
+    conn_id = scope.get("conn_id")
     if conn_id is None:
-        conn_id = scope.get("conn_id")
+        logger.warning(f"用户 {user_id} 心跳缺少连接作用域，忽略本次 pong 更新")
+        return
     manager.update_pong(user_id, conn_id=conn_id)
-    await manager.send_personal_message({"type": "pong"}, user_id)
+    await _send_to_connection(scope, {"type": "pong"})
 
 
 async def _handle_pong(data: dict, user_id: int, scope: dict, db: Session):
     """客户端 pong 响应（也更新心跳时间）"""
-    manager.update_pong(user_id)
+    conn_id = scope.get("conn_id")
+    if conn_id is None:
+        logger.warning(f"用户 {user_id} pong 缺少连接作用域，忽略本次心跳更新")
+        return
+    manager.update_pong(user_id, conn_id=conn_id)
 
 
 async def _handle_typing(data: dict, user_id: int, scope: dict, db: Session):

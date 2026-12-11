@@ -3,10 +3,10 @@
 """
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, Table, ForeignKey
 from sqlalchemy.orm import relationship
-from datetime import datetime, timezone
 
 from app.database import Base
 from app.core.config import settings
+from app.utils.time import utc_now
 
 
 room_members = Table(
@@ -14,7 +14,7 @@ room_members = Table(
     Base.metadata,
     Column("room_id", Integer, ForeignKey("rooms.id"), primary_key=True),
     Column("user_id", Integer, ForeignKey("users.id"), primary_key=True),
-    Column("joined_at", DateTime, default=lambda: datetime.utcnow()),
+    Column("joined_at", DateTime, default=utc_now),
 )
 
 
@@ -28,8 +28,8 @@ class Room(Base):
     owner_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     max_members = Column(Integer, default=settings.DEFAULT_MAX_MEMBERS)
     is_active = Column(Boolean, default=True)
-    created_at = Column(DateTime, default=lambda: datetime.utcnow())
-    updated_at = Column(DateTime, default=lambda: datetime.utcnow(), onupdate=lambda: datetime.utcnow())
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     owner = relationship("User", foreign_keys=[owner_id])
     members = relationship("User", secondary=room_members, back_populates="rooms", lazy="dynamic")

@@ -9,6 +9,8 @@ from typing import Dict, Set, Optional, Any, Callable
 from datetime import datetime, timezone
 from fastapi import WebSocket
 
+from app.core.config import settings
+
 logger = logging.getLogger(__name__)
 
 
@@ -24,10 +26,8 @@ class ConnectionManager:
         self.private_connections: Dict[int, Set[int]] = {}
         # 心跳检测任务
         self._heartbeat_task: Optional[asyncio.Task] = None
-        self._heartbeat_interval = 45
-        # 客户端 25 秒一次心跳；超时阈值必须大于客户端间隔，
-        # 否则刚好卡在检查点会被误判为超时。
-        self._pong_timeout = 60
+        self._heartbeat_interval = settings.WEBSOCKET_HEARTBEAT_CHECK_INTERVAL_SECONDS
+        self._pong_timeout = settings.WEBSOCKET_HEARTBEAT_TIMEOUT_SECONDS
         # 连接状态变化回调
         self._on_connect_callbacks: list[Callable] = []
         self._on_disconnect_callbacks: list[Callable] = []
@@ -67,6 +67,9 @@ class ConnectionManager:
             "client_info": client_info or {},
             "session_id": session_id,
             "connected_at": datetime.now(timezone.utc).isoformat(),
+            # 连接建立时的调用者就是 WebSocket 端点协程。
+            # 关闭服务时可等待这些协程完成，让端点 finally 正常执行。
+            "handler_task": asyncio.current_task(),
         }
         if user_id not in self.active_connections:
             self.active_connections[user_id] = []
@@ -118,8 +121,15 @@ class ConnectionManager:
             if conn_id is not None and c.get("conn_id") == conn_id:
                 target_idx = i
                 break
-        # 如果没有指定 conn_id，再尝试按 room_id/private_chat_id 匹配
-        if target_idx is None:
+        # 如果没有指定 conn_id，再尝试按 room_id/private_chat_id 匹配。
+        # 指定了 conn_id 却找不到时必须直接返回，不能退化到“只剩一条就删它”：
+        # 心跳超时/登出会先精确移除连接，随后该连接 handler 的 finally 还会
+        # 再调用一次 disconnect；若此时只按数量兜底，会把同用户另一条仍
+        # 存活的连接误删。
+        if conn_id is not None:
+            if target_idx is None:
+                return False
+        else:
             for i, c in enumerate(conns):
                 if room_id is not None and c.get("room_id") == room_id and private_chat_id is not None and c.get("private_chat_id") == private_chat_id:
                     target_idx = i
@@ -129,8 +139,9 @@ class ConnectionManager:
                     if room_id is not None and c.get("room_id") == room_id:
                         target_idx = i
                         break
-        # 如果还是找不到且只有一条连接，直接使用最后一条
-        if target_idx is None and len(conns) == 1:
+        # 旧调用方可能只传 room/private 而不传 conn_id；
+        # 此兼容兜底仅在无法精确匹配时使用。
+        if target_idx is None and conn_id is None and len(conns) == 1:
             target_idx = 0
         
         if target_idx is None:
@@ -273,53 +284,64 @@ class ConnectionManager:
             await asyncio.sleep(self._heartbeat_interval)
             if not self.active_connections:
                 continue
+            await self._check_heartbeats_once()
 
-            now = datetime.now(timezone.utc).timestamp()
-            timeout_conns = []  # 存储 (user_id, conn_id)
+    async def _check_heartbeats_once(self):
+        """执行一次心跳超时检查（供测试和内部复用使用）"""
+        now = datetime.now(timezone.utc).timestamp()
+        timeout_conns = []
 
-            # 遍历时使用 copy 避免迭代期修改
-            for user_id, conns in list(self.active_connections.items()):
-                for conn in list(conns):
-                    last_seen = conn.get("last_pong") or 0
-                    if now - last_seen > self._pong_timeout:
-                        timeout_conns.append((user_id, conn.get("conn_id")))
+        for user_id, conns in list(self.active_connections.items()):
+            for conn in list(conns):
+                last_seen = conn.get("last_pong") or 0
+                if now - last_seen > self._pong_timeout:
+                    timeout_conns.append((user_id, conn.get("conn_id")))
 
-            # 逐个移除超时连接
-            for uid, conn_id in timeout_conns:
-                logger.warning(f"用户 {uid} 心跳超时，断开连接")
-                conns = self.active_connections.get(uid, [])
-                # 找到匹配 conn_id 的连接
-                target_idx = None
-                for i, c in enumerate(conns):
-                    if c.get("conn_id") == conn_id:
-                        target_idx = i
-                        break
-                if target_idx is not None:
-                    conn = conns[target_idx]
-                    rid = conn.get("room_id")
-                    try:
-                        await conn["ws"].close(code=1001, reason="心跳超时")
-                    except Exception:
-                        pass
-                    # 统一走 disconnect，确保 active_connections、房间/私聊
-                    # mapping、notification_connections 全部同步清理。
-                    self.disconnect(uid, conn_id=conn_id)
-                    # 广播更新
-                    if rid is not None:
-                        await self._broadcast_online_count(rid)
-                        nickname = conn.get("nickname") or f"用户{uid}"
-                        await self.broadcast_system_message(
-                            f"{nickname} 已离线（心跳超时）",
-                            room_id=rid,
-                        )
+        for uid, conn_id in timeout_conns:
+            logger.warning(f"用户 {uid} 心跳超时，断开连接")
+            conns = self.active_connections.get(uid, [])
+            target_idx = None
+            for i, c in enumerate(conns):
+                if c.get("conn_id") == conn_id:
+                    target_idx = i
+                    break
+            if target_idx is None:
+                continue
+
+            conn = conns[target_idx]
+            rid = conn.get("room_id")
+            try:
+                await conn["ws"].close(code=1001, reason="心跳超时")
+            except Exception:
+                pass
+            self.disconnect(uid, conn_id=conn_id)
+            if rid is not None:
+                await self._broadcast_online_count(rid)
+                nickname = conn.get("nickname") or f"用户{uid}"
+                await self.broadcast_system_message(
+                    f"{nickname} 已离线（心跳超时）",
+                    room_id=rid,
+                )
 
     def update_pong(self, user_id: int, conn_id: Optional[int] = None):
-        """更新连接的最后 pong 时间；未指定 conn_id 时兼容旧行为更新全部连接"""
+        """更新单个连接的最后 pong 时间"""
         conns = self.active_connections.get(user_id, [])
-        now = datetime.now(timezone.utc).timestamp()
+        if conn_id is None:
+            logger.warning(f"用户 {user_id} 收到无 conn_id 的 pong，忽略")
+            return
+
         for conn in conns:
-            if conn_id is None or conn.get("conn_id") == conn_id:
-                conn["last_pong"] = now
+            if conn.get("conn_id") == conn_id:
+                conn["last_pong"] = self._now_timestamp()
+                return True
+
+        logger.warning(
+            f"用户 {user_id} 收到未知连接的心跳: conn_id={conn_id}，已忽略"
+        )
+        return False
+
+    def _now_timestamp(self) -> float:
+        return datetime.now(timezone.utc).timestamp()
 
     def is_connected(self, user_id: int) -> bool:
         """检查用户是否在线"""
@@ -328,6 +350,39 @@ class ConnectionManager:
     def has_notification_connection(self, user_id: int) -> bool:
         """检查用户是否仍保持全局通知通道"""
         return bool(self.notification_connections.get(user_id))
+
+    def get_connection(self, user_id: int, conn_id: int):
+        """按服务端连接 ID 精确查找连接。"""
+        for conn in self.active_connections.get(user_id, []):
+            if conn.get("conn_id") == conn_id:
+                return conn
+        return None
+
+    def has_session_connection(self, user_id: int, session_id: Optional[str]) -> bool:
+        """检查指定登录会话是否仍有任意 WebSocket 连接。
+
+        在线状态必须按 session_id 判定，不能用“用户仍有任意通知通道”
+        代替；否则 A 终端的通知连接会让已断开的 B 终端错过宽限期起点。
+        """
+        if not session_id:
+            return False
+        return any(
+            conn.get("session_id") == session_id
+            for conn in self.active_connections.get(user_id, [])
+        )
+
+    def get_online_session_ids(self) -> set:
+        """获取当前有任意 WebSocket 的登录会话 ID。
+
+        没有携带 session_id 的旧 token 连接无法对应数据库中的
+        终端会话，因此不能作为任意登录会话在线的依据。
+        """
+        return {
+            session_id
+            for conns in self.active_connections.values()
+            for conn in conns
+            if (session_id := conn.get("session_id"))
+        }
 
     def get_room_connections(self, room_id: int) -> int:
         """获取房间在线人数"""
@@ -399,22 +454,42 @@ class ConnectionManager:
 
     async def close_all(self):
         """关闭所有连接（用于应用关闭时清理）"""
+        current_task = asyncio.current_task()
+        handler_tasks = {
+            task
+            for conns in self.active_connections.values()
+            for conn in conns
+            if (task := conn.get("handler_task")) is not None and task is not current_task
+        }
+
+        # 先停止心跳检查，避免关闭过程中心跳任务并发移除连接。
+        heartbeat_task = self._heartbeat_task
+        if heartbeat_task is not None and not heartbeat_task.done():
+            heartbeat_task.cancel()
+            await asyncio.gather(heartbeat_task, return_exceptions=True)
+        self._heartbeat_task = None
+
         for user_id, conns in list(self.active_connections.items()):
             for conn in conns:
                 try:
                     await conn["ws"].close(code=1001, reason="服务器关闭")
                 except Exception:
                     pass
+
+        if handler_tasks:
+            done, pending = await asyncio.wait(handler_tasks, timeout=5)
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+
         self.active_connections.clear()
         self.room_connections.clear()
         self.private_connections.clear()
         self.notification_connections.clear()
         if self._heartbeat_task and not self._heartbeat_task.done():
             self._heartbeat_task.cancel()
-            try:
-                await self._heartbeat_task
-            except asyncio.CancelledError:
-                pass
+            await asyncio.gather(self._heartbeat_task, return_exceptions=True)
 
 
 # 全局单例

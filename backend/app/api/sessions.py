@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.core.config import settings
 from app.core.security import get_current_active_user
 from app.models.user import User
 from app.crud.login_session import (
@@ -18,10 +19,21 @@ from app.crud.login_session import (
 )
 from app.websocket.manager import manager
 
-from app.core.config import settings
 from jose import jwt, JWTError
 
 router = APIRouter(prefix="/api/sessions", tags=["会话"])
+
+
+def _token_session_id(request: Request) -> Optional[str]:
+    """从 Authorization token 解析 session_id，仅用于当前会话登出校验。"""
+    token = request.headers.get("Authorization", "")
+    if not token.lower().startswith("bearer "):
+        return None
+    try:
+        payload = jwt.decode(token[7:], settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+    except JWTError:
+        return None
+    return payload.get("session_id")
 
 
 @router.get("/active")
@@ -157,49 +169,43 @@ async def logout(
     session_id: Optional[str] = None,
 ):
     """退出当前终端；未携带 session_id 时保持旧行为退出全部终端"""
-    token = request.headers.get("Authorization", "")
-    if token.lower().startswith("bearer "):
-        token = token[7:]
     if session_id is not None:
-        try:
-            payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
-        except JWTError:
-            raise HTTPException(status_code=401, detail="无效的令牌")
-        token_session_id = payload.get("session_id")
-        token_user_id = payload.get("sub")
-        if str(session_id) != str(token_session_id) or token_user_id != str(current_user.id):
+        token_session_id = _token_session_id(request)
+        if token_session_id is None:
+            raise HTTPException(status_code=401, detail="令牌中缺少会话 ID")
+        if str(session_id) != str(token_session_id):
             raise HTTPException(status_code=401, detail="会话 ID 与令牌不匹配")
-    target_session_ids: set[str] = set()
+    # None 表示“退出全部终端”；集合表示精确退出的 session_id。
+    target_session_ids: Optional[set[str]]
     if session_id:
         current_session = get_session_by_session_id(db, session_id)
         if current_session and current_session.user_id == current_user.id:
-            current_terminal_key = terminal_key(current_session)
-            for row in get_active_sessions_by_user(db, current_user.id):
-                if terminal_key(row) == current_terminal_key:
-                    row.is_active = False
-                    target_session_ids.add(row.session_id)
+            # session_id 是登录实例的唯一标识。不能按 (IP, terminal_type)
+            # 批量失效：同一 IP 下的多个浏览器实例会被归为同一终端。
+            current_session.is_active = False
+            target_session_ids = {str(session_id)}
             db.commit()
         else:
             # 未知或跨用户 session_id 不得允许登出，避免伪造会话 ID 影响他人
             raise HTTPException(status_code=401, detail="会话不存在或不属于当前用户")
     else:
         deactivate_user_sessions(db, current_user.id)
-        target_session_ids = {None}
-    # 同时断开匹配的 WebSocket 连接
-    # 异步关闭，避免阻塞 HTTP 响应
-    import asyncio
+        target_session_ids = None
+
     async def _close_user_connections():
         conns = list(manager.active_connections.get(current_user.id, []))
         for conn in conns:
-            if target_session_ids and conn.get("session_id") not in target_session_ids:
+            if (
+                target_session_ids is not None
+                and conn.get("session_id") not in target_session_ids
+            ):
                 continue
             try:
                 await conn["ws"].close(code=1001, reason="用户已退出登录")
             except Exception:
                 pass
             manager.disconnect(current_user.id, conn_id=conn.get("conn_id"))
-    try:
-        asyncio.create_task(_close_user_connections())
-    except Exception:
-        pass
+
+    # 全部终端登出时 target_session_ids=None，不会过滤任何连接。
+    await _close_user_connections()
     return {"message": "已退出登录"}

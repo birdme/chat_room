@@ -15,12 +15,14 @@ class HeartbeatConfig:
     """心跳配置"""
     def __init__(
         self,
-        interval: int = 30,
-        timeout: int = 10,
+        interval: int | None = None,
+        timeout: int | None = None,
         enabled: bool = True,
     ):
-        self.interval = interval
-        self.timeout = timeout
+        from app.core.config import settings
+
+        self.interval = interval or settings.WEBSOCKET_HEARTBEAT_CHECK_INTERVAL_SECONDS
+        self.timeout = timeout or settings.WEBSOCKET_HEARTBEAT_TIMEOUT_SECONDS
         self.enabled = enabled
 
 

@@ -3,9 +3,9 @@
 """
 from sqlalchemy import Column, Integer, String, Boolean, DateTime
 from sqlalchemy.orm import relationship
-from datetime import datetime, timezone
 
 from app.database import Base
+from app.utils.time import utc_now
 
 
 class User(Base):
@@ -19,9 +19,9 @@ class User(Base):
     email = Column(String(100), default="")
     role = Column(String(20), default="user")
     is_active = Column(Boolean, default=True)
-    last_login = Column(DateTime, default=lambda: datetime.utcnow())
-    created_at = Column(DateTime, default=lambda: datetime.utcnow())
-    updated_at = Column(DateTime, default=lambda: datetime.utcnow(), onupdate=lambda: datetime.utcnow())
+    last_login = Column(DateTime, default=utc_now)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     messages = relationship("Message", back_populates="sender", lazy="dynamic")
     rooms = relationship("Room", secondary="room_members", back_populates="members")

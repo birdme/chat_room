@@ -21,9 +21,11 @@
 |--------|------|----------|----------|----------|--------|
 | WT-031 | 无 Token 连接通知通道 | 后端正常运行 | 1. 连接 `ws://127.0.0.1:8000/ws/notifications`，不携带 `token` 参数 | 连接被拒绝，服务端返回 4001；不进入已连接状态 | P0 |
 | WT-032 | 无效 Token 连接通知通道 | 后端正常运行 | 1. 使用伪造 token 连接 `/ws/notifications` | 连接被拒绝，返回 4001，提示“无效的 Token” | P0 |
-| WT-033 | 有效用户连接通知通道 | A 已登录 | 1. A 用有效 token 连接 `/ws/notifications` | 连接成功，立即收到 `{"type":"connected","channel":"notifications", ...}` | P0 |
-| WT-034 | 通知通道发送心跳 | A 已连接通知通道 | 1. A 发送 `{"type":"ping"}` | 服务端返回 `{"type":"pong"}`，连接保持存活 | P1 |
+| WT-033 | 有效用户连接通知通道 | A 已登录 | 1. A 用有效 token 连接 `/ws/notifications` | 连接成功，立即收到 `{"type":"connected","channel":"notifications","conn_id":...}`；`conn_id` 为服务端连接 ID | P0 |
+| WT-034 | 通知通道发送心跳 | A 已连接通知通道 | 1. A 发送 `{"type":"ping"}` 或携带欢迎消息中的 `conn_id` | 服务端返回 `{"type":"pong"}`；仅刷新当前连接 `last_pong`，同用户其他连接不受影响 | P1 |
 | WT-035 | 通知通道断开后清理 | A 已连接通知通道 | 1. A 主动断开连接 | 服务端日志记录用户断开；再次连接仍成功 | P1 |
+| WT-036 | 伪造 conn_id 不影响其他连接 | A 在同一浏览器有两条连接 | 1. 连接 1 发送 `{"type":"ping","conn_id":<连接2的conn_id>}` | 服务端忽略客户端传入值，仅刷新连接 1；连接 2 心跳不被续期 | P0 |
+| WT-037 | 通知通道拒绝业务消息 | A 已连接通知通道 | 1. 发送 `new_message` | 服务端返回 `error`；不向房间/私聊广播业务消息 | P1 |
 | NT-001 | 私聊消息推送给接收方 | A 已连接通知通道；B 与 A 有私聊会话 | 1. B 在私聊 WebSocket 或页面给 A 发送消息 | A 的通知通道收到 `new_message_notification`，`message.private_chat_id` 正确 | P0 |
 | NT-002 | 私聊消息不推送给发送者 | B 已连接通知通道 | 1. B 给 A 发送私聊消息 | B 自己不收到 `new_message_notification` | P0 |
 | NT-003 | 房间消息推送给房间成员 | A 已连接通知通道；A、B 均为房间成员 | 1. B 在房间发送消息 | A 收到 `new_message_notification`，`message.room_id` 正确 | P0 |
@@ -46,3 +48,15 @@
 2. 在 A 的浏览器开发者工具 Network → WS 面板中，应能看到 `/ws/notifications` 连接处于 101 状态。
 3. 发消息后查看 WS Frames，应出现 `type: "new_message_notification"` 帧。
 4. 在 Application → Local Storage 中检查 `unread` 对象，key 应为 `private_用户ID` 或 `room_房间ID`。
+5. `connected` 帧中的 `conn_id` 应与服务端 `id(websocket)` 对应；不要使用前端 `Date.now()` 作为心跳依据。
+6. 通知通道断线后应按 `realtimeConfig.reconnectIntervalMs`（默认 3 秒）自动重连，心跳间隔默认 25 秒。
+
+## 自动化测试
+
+通知通道的 `conn_id` 逐连接发放与心跳隔离由以下测试覆盖：
+
+| 测试函数 | 覆盖内容 |
+|----------|----------|
+| `test_connected_welcome_includes_scope_conn_id` | 房间/私聊欢迎消息包含服务端 `conn_id` |
+| `test_1_heartbeat_is_isolated_by_connection_and_session` | 两条真实通知连接的欢迎消息 `conn_id` 不同，单连接心跳不影响另一连接 |
+| `test_online_session_ids_ignore_legacy_connections` | 无 `session_id` 的连接不参与会话在线集合 |

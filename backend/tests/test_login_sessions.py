@@ -1,70 +1,6 @@
-import importlib
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
-
-import sys
 import pytest
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
-
-
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
-import app.database
 pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
-
-
-@pytest.fixture
-def db_session(monkeypatch, tmp_path):
-    import app.database as database
-
-    database_url = f"sqlite:///{tmp_path / 'sessions-test.db'}"
-    engine = create_engine(
-        database_url,
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
-    testing_session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-    monkeypatch.setattr(database, "engine", engine)
-    monkeypatch.setattr(database, "SessionLocal", testing_session)
-
-    from app.database import Base
-    import app.models  # noqa: F401
-
-    Base.metadata.create_all(bind=engine)
-
-    db = testing_session()
-    try:
-        yield db
-    finally:
-        db.close()
-        Base.metadata.drop_all(bind=engine)
-
-
-@pytest.fixture
-def app(monkeypatch, db_session):
-    from app import create_app
-    from app.database import get_db
-
-    application = create_app()
-
-    def override_get_db():
-        try:
-            yield db_session
-        finally:
-            pass
-
-    application.dependency_overrides[get_db] = override_get_db
-    return application
-
-
-@pytest.fixture
-def client(app):
-    return TestClient(app)
 
 
 def _create_user(db, email="alice@example.com", password="password123"):
@@ -189,24 +125,130 @@ def test_terminal_details_mask_other_users_ip_and_hide_session_id(db_session, cl
     assert "session_id" not in own
 
 
-def test_logout_invalidates_same_terminal_sessions(db_session, client):
+def test_logout_only_invalidates_requested_session(db_session, client):
     user = _create_user(db_session)
     first = _login(client, user.email, "password123", "127.0.0.1", "pc")
-    second = _login(client, user.email, "password123", "::1", "pc")
+    second = _login(client, user.email, "password123", "192.168.1.2", "pc")
+
+    import base64
+    import json
+
+    token = second["access_token"]
+    body = token.split(".")[1]
+    body += "=" * (-len(body) % 4)
+    claims = json.loads(base64.urlsafe_b64decode(body))
 
     response = client.post(
         "/api/sessions/logout",
+        params={"session_id": claims["session_id"]},
         headers=_auth(second["access_token"]),
     )
     assert response.status_code == 200
 
-    tokens = [first["access_token"], second["access_token"]]
-    for token in tokens:
-        me = client.get("/api/users/me", headers=_auth(token))
-        assert me.status_code in (401, 404)
+    first_me = client.get("/api/auth/me", headers=_auth(first["access_token"]))
+    assert first_me.status_code == 200
+    second_me = client.get("/api/auth/me", headers=_auth(second["access_token"]))
+    assert second_me.status_code in (401, 404)
 
-    active = client.get("/api/sessions/active")
-    assert active.status_code == 401
+    active = client.get(
+        "/api/sessions/active", headers=_auth(first["access_token"])
+    )
+    assert active.status_code == 200
+    payload = active.json()
+    assert payload[0]["user_id"] == user.id
+    assert payload[0]["terminal_count"] == 1
+    assert len(payload[0]["terminals"]) == 1
+
+
+def test_logout_all_closes_session_connections(db_session, client):
+    from app.websocket.manager import manager
+
+    user = _create_user(db_session)
+    first = _login(client, user.email, "password123", "127.0.0.1", "pc")
+    second = _login(client, user.email, "password123", "192.168.1.2", "pc")
+
+    sessions = []
+    for login in (first, second):
+        import base64
+        import json
+
+        body = login["access_token"].split(".")[1]
+        body += "=" * (-len(body) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(body))
+        sessions.append(claims["session_id"])
+
+    class FakeWebSocket:
+        closed = False
+
+        async def close(self, code=1000, reason=""):
+            self.closed = True
+
+    fake_connections = []
+    try:
+        for session_id in sessions:
+            ws = FakeWebSocket()
+            conn = {"ws": ws, "conn_id": object(), "session_id": session_id}
+            fake_connections.append(conn)
+        manager.active_connections[user.id] = fake_connections
+
+        response = client.post(
+            "/api/sessions/logout",
+            headers=_auth(first["access_token"]),
+        )
+        assert response.status_code == 200
+
+        assert all(conn["ws"].closed for conn in fake_connections)
+        assert user.id not in manager.active_connections
+    finally:
+        manager.active_connections.pop(user.id, None)
+
+
+def test_logout_session_keeps_other_connections(db_session, client):
+    from app.websocket.manager import manager
+
+    user = _create_user(db_session)
+    first = _login(client, user.email, "password123", "127.0.0.1", "pc")
+    second = _login(client, user.email, "password123", "192.168.1.2", "pc")
+
+    import base64
+    import json
+
+    body = first["access_token"].split(".")[1]
+    body += "=" * (-len(body) % 4)
+    claims = json.loads(base64.urlsafe_b64decode(body))
+    target_session_id = claims["session_id"]
+    other_body = second["access_token"].split(".")[1]
+    other_body += "=" * (-len(other_body) % 4)
+    other_claims = json.loads(base64.urlsafe_b64decode(other_body))
+
+    class FakeWebSocket:
+        def __init__(self):
+            self.closed = False
+
+        async def close(self, code=1000, reason=""):
+            self.closed = True
+
+    target_conn = {"ws": FakeWebSocket(), "conn_id": object(), "session_id": target_session_id}
+    other_conn = {
+        "ws": FakeWebSocket(),
+        "conn_id": object(),
+        "session_id": other_claims["session_id"],
+    }
+    try:
+        manager.active_connections[user.id] = [target_conn, other_conn]
+
+        response = client.post(
+            "/api/sessions/logout",
+            params={"session_id": target_session_id},
+            headers=_auth(first["access_token"]),
+        )
+        assert response.status_code == 200
+
+        assert target_conn["ws"].closed
+        assert not other_conn["ws"].closed
+        assert manager.active_connections.get(user.id) == [other_conn]
+    finally:
+        manager.active_connections.pop(user.id, None)
 
 
 def test_logout_rejects_foreign_session_id(db_session, client):
@@ -295,7 +337,49 @@ def test_expired_active_sessions_are_deactivated(db_session):
     assert row.is_active is False
 
 
-def test_session_sync_uses_grace_period_for_recent_disconnect(db_session):
+def test_active_session_query_returns_usable_rows_after_expired_cleanup(db_session):
+    """清理过期会话 commit 后，返回行不能依赖隐式刷新。"""
+    from app.crud.login_session import get_active_sessions
+    from app.models.login_session import LoginSession
+
+    user = _create_user(db_session, "alice@example.com")
+    expired = datetime.now(timezone.utc) - timedelta(minutes=1)
+    now = datetime.now(timezone.utc)
+    username = user.username
+    db_session.add(
+        LoginSession(
+            user_id=user.id,
+            username=user.username,
+            nickname=user.nickname,
+            ip="127.0.0.1",
+            terminal_type="pc",
+            is_active=True,
+            created_at=expired,
+            expires_at=expired,
+        )
+    )
+    db_session.add(
+        LoginSession(
+            user_id=user.id,
+            username=user.username,
+            nickname=user.nickname,
+            ip="192.168.1.2",
+            terminal_type="mobile",
+            is_active=True,
+            created_at=now,
+            expires_at=now + timedelta(hours=1),
+        )
+    )
+    db_session.commit()
+    db_session.close()
+
+    rows = get_active_sessions(db_session)
+
+    assert len(rows) == 1
+    assert rows[0].username == username
+    assert rows[0].ip == "192.168.1.2"
+    assert not db_session.dirty
+def test_session_sync_uses_last_disconnected_time_for_grace(db_session):
     from app.crud.login_session import sync_sessions_with_connections
 
     user = _create_user(db_session)
@@ -303,23 +387,91 @@ def test_session_sync_uses_grace_period_for_recent_disconnect(db_session):
     from app.crud.login_session import create_login_session
     create_login_session(db_session, user.id, user.username, user.nickname, "127.0.0.1", "pc")
 
-    # online_user_ids 非空表示正常运行；刚创建的会话应保留宽限期。
-    assert sync_sessions_with_connections(db_session, {999999}) == 0
+    # online_session_ids 非空表示正常运行；刚创建的会话应保留宽限期。
+    assert sync_sessions_with_connections(db_session, {"not-current-session"}) == 0
 
-    # 将 created_at 调整到 71 秒前，超过宽限期后应离线。
+    # last_disconnected_at 早于宽限期，但 created_at 很旧，也应保留：
+    # 宽限期必须从最后断开时间起算，而不是会话创建时间。
     from app.models.login_session import LoginSession
     row = db_session.query(LoginSession).filter_by(user_id=user.id).one()
-    row.created_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=71)
+    row.created_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=2)
+    row.last_disconnected_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=10)
     db_session.commit()
-    assert sync_sessions_with_connections(db_session, {999999}) == 1
+    assert sync_sessions_with_connections(db_session, {"not-current-session"}) == 0
+    assert row.is_active is True
+
+    # 超过最后断开宽限期后应离线。
+    row.last_disconnected_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=181)
+    db_session.commit()
+    assert sync_sessions_with_connections(db_session, {"not-current-session"}) == 1
     assert row.is_active is False
 
 
-def test_session_sync_marks_all_stale_on_backend_restart(db_session):
+def test_session_sync_keeps_reconnect_window_on_backend_restart(db_session):
     from app.crud.login_session import create_login_session, sync_sessions_with_connections
 
     user = _create_user(db_session)
     create_login_session(db_session, user.id, user.username, user.nickname, "127.0.0.1", "pc")
 
-    # 后端重启时 active_connections 为空，应立即清理历史假在线状态。
+    # 后端重启时 active_connections 为空，但刚创建/最近在线的会话
+    # 仍应保留重连窗口；旧会话才按宽限期清理。
+    assert sync_sessions_with_connections(db_session, set()) == 0
+
+    from app.models.login_session import LoginSession
+    row = db_session.query(LoginSession).filter_by(user_id=user.id).one()
+    row.last_seen_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=181)
+    db_session.commit()
     assert sync_sessions_with_connections(db_session, set()) == 1
+
+
+def test_session_sync_is_session_granular(db_session):
+    """A 终端有 WS 时，不能让 B 终端的历史会话一起保持在线。"""
+    from app.crud.login_session import create_login_session, sync_sessions_with_connections
+
+    user = _create_user(db_session)
+    session_a = create_login_session(
+        db_session, user.id, user.username, user.nickname, "127.0.0.1", "pc"
+    )
+    session_b = create_login_session(
+        db_session, user.id, user.username, user.nickname, "192.168.1.20", "pc"
+    )
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    session_b.last_disconnected_at = now - timedelta(seconds=181)
+    db_session.add(session_b)
+    db_session.commit()
+
+    stale_count = sync_sessions_with_connections(db_session, {session_a.session_id})
+
+    assert stale_count == 1
+    db_session.refresh(session_a)
+    db_session.refresh(session_b)
+    assert session_a.is_active is True
+    assert session_b.is_active is False
+
+
+def test_session_sync_force_offline_bypasses_grace(db_session):
+    """进程关闭时明确全量离线，不依赖宽限期或连接协程退出时序。"""
+    from app.crud.login_session import create_login_session, sync_sessions_with_connections
+    from app.models.login_session import LoginSession
+
+    user = _create_user(db_session)
+    session = create_login_session(
+        db_session, user.id, user.username, user.nickname, "127.0.0.1", "pc"
+    )
+    session.last_disconnected_at = None
+    db_session.add(session)
+    db_session.commit()
+
+    assert sync_sessions_with_connections(db_session, set(), force_offline=True) == 1
+    db_session.refresh(session)
+    assert session.is_active is False
+
+
+def test_session_sync_empty_online_sessions_still_uses_grace(db_session):
+    """空在线集合表示重启后等待重连，而不是立即全量离线。"""
+    from app.crud.login_session import create_login_session, sync_sessions_with_connections
+
+    user = _create_user(db_session)
+    create_login_session(db_session, user.id, user.username, user.nickname, "127.0.0.1", "pc")
+
+    assert sync_sessions_with_connections(db_session, set()) == 0

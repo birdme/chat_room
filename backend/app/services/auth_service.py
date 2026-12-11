@@ -11,6 +11,7 @@ from app.crud import (
     get_user_by_email, update_user, update_last_login,
     create_login_session,
 )
+from app.crud.login_session import renew_login_session
 from app.models.user import User
 from app.schemas.user import UserCreate, UserLogin, UserUpdate, UserResponse, TokenResponse
 
@@ -85,8 +86,30 @@ class AuthService:
                           expires_in=expires_in, user=user)
 
     @staticmethod
-    def refresh_token(user: User) -> AuthResult:
-        token = create_access_token(data={"sub": str(user.id)})
+    def refresh_token(db: Session, user: User, session_id: Optional[str] = None) -> AuthResult:
+        """刷新当前登录会话对应的 token。
+
+        传入 session_id（当前 token 中携带的值）时，会同时延长数据库会话；
+        不传时拒绝刷新，避免生成无法关联会话、无法按终端登出的游离 token。
+        """
+        if not session_id:
+            return AuthResult(
+                success=False,
+                message="Token 中缺少登录会话，无法刷新",
+                error_code="AUTH_002",
+            )
+        login_session = renew_login_session(db, session_id, user.id)
+        if login_session is None:
+            return AuthResult(
+                success=False,
+                message="登录会话已失效或不存在",
+                error_code="AUTH_002",
+                user=user,
+            )
+        token = create_access_token(data={
+            "sub": str(user.id),
+            "session_id": login_session.session_id,
+        })
         return AuthResult(success=True, message="Token刷新成功", access_token=token,
                           expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, user=user)
 

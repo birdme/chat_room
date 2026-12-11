@@ -3,10 +3,10 @@
 """
 from typing import Optional, List
 from sqlalchemy.orm import Session
-from datetime import datetime, timezone
 
 from app.models.user import User
 from app.core.security import hash_password, verify_password
+from app.utils.time import utc_now
 
 
 def get_user(db: Session, user_id: int) -> Optional[User]:
@@ -52,7 +52,7 @@ def create_user(db: Session, username: str, password: str, nickname: str,
         nickname=nickname,
         email=email,
         avatar=avatar,
-        last_login=datetime.utcnow(),
+        last_login=utc_now(),
     )
     db.add(user)
     db.commit()
@@ -77,7 +77,7 @@ def update_user(db: Session, user_id: int, **kwargs) -> Optional[User]:
 def update_last_login(db: Session, user_id: int) -> Optional[User]:
     user = get_user(db, user_id)
     if user:
-        user.last_login = datetime.utcnow()
+        user.last_login = utc_now()
         db.commit()
         db.refresh(user)
     return user

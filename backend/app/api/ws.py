@@ -7,6 +7,8 @@ WebSocket 路由（薄层）
 业务消息的发送/删除/置顶等操作统一走 MessageService（见 websocket.handlers）。
 """
 import logging
+import asyncio
+import json
 from typing import Optional
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query
@@ -19,7 +21,14 @@ from app.websocket.manager import manager
 from app.websocket.handlers import handle_message
 from app.crud.room import get_room
 from app.crud.private_chat import get_private_chat
-from app.crud.login_session import update_session_active
+from app.crud.login_session import (
+    as_naive_utc,
+    get_session_by_session_id,
+    mark_session_disconnected,
+    update_session_last_seen,
+    utc_now,
+    update_session_active,
+)
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -113,9 +122,19 @@ async def _handle_notification_connection(
     # 通知通道也是登录在线状态的兜底连接；连接建立时应恢复对应会话。
     if session_id:
         try:
-            update_session_active(db, session_id, is_active=True)
+            session_valid = _validate_ws_session(
+                db,
+                websocket,
+                session_id,
+                payload,
+                user_id,
+            )
+            if not session_valid:
+                return
         except Exception as e:
+            await websocket.close(code=4001, reason="登录会话状态校验失败")
             logger.warning(f"更新会话 {session_id} 活跃状态失败: {e}")
+            return
 
     await manager.connect(
         websocket=websocket,
@@ -128,21 +147,36 @@ async def _handle_notification_connection(
         session_id=session_id,
     )
 
-    await manager.send_personal_message(
-        {
-            "type": "connected",
-            "channel": "notifications",
-            "user_id": user_id,
-            "nickname": user.nickname,
-            "conn_id": id(websocket),
-        },
-        user_id,
+    # 只向当前连接发送欢迎消息。不能用 send_personal_message，
+    # 否则会把本条连接的 conn_id 广播给该用户的其他终端。
+    await websocket.send_text(
+        json.dumps(
+            {
+                "type": "connected",
+                "channel": "notifications",
+                "user_id": user_id,
+                "nickname": user.nickname,
+                "conn_id": id(websocket),
+            },
+            ensure_ascii=False,
+        )
     )
 
     try:
         while True:
             raw_data = await websocket.receive_text()
-            await handle_message(raw_data, user_id, {}, db)
+            if session_id:
+                try:
+                    update_session_last_seen(db, session_id)
+                except Exception as exc:
+                    logger.warning(
+                        f"更新会话 {session_id} 最近在线时间失败: {exc}"
+                    )
+            scope = {
+                "user_id": user_id,
+                "conn_id": id(websocket),
+            }
+            await handle_message(raw_data, user_id, scope, db)
     except WebSocketDisconnect:
         logger.info(f"用户 {user_id} 通知通道断开")
     except Exception as e:
@@ -150,7 +184,7 @@ async def _handle_notification_connection(
     finally:
         manager.disconnect(user_id, conn_id=id(websocket))
         # 通知通道是登录在线状态的兜底连接；当用户没有任何 WS 连接时，
-        # 必须同步将登录会话置为离线，否则会话列表会一直显示已登录。
+        # 记录最后断开时间，后台任务按宽限期判定离线。
         _set_session_offline_if_no_ws(db, session_id, user_id)
 
 
@@ -216,9 +250,19 @@ async def _handle_ws_connection(
     # 更新登录会话为活跃（如果有 session_id）
     if session_id:
         try:
-            update_session_active(db, session_id, is_active=True)
+            session_valid = _validate_ws_session(
+                db,
+                websocket,
+                session_id,
+                payload,
+                user_id,
+            )
+            if not session_valid:
+                return
         except Exception as e:
+            await websocket.close(code=4001, reason="登录会话状态校验失败")
             logger.warning(f"更新会话 {session_id} 活跃状态失败: {e}")
+            return
 
     await manager.connect(
         websocket=websocket,
@@ -247,9 +291,12 @@ async def _handle_ws_connection(
         "nickname": user.nickname,
         "room_id": room_id,
         "private_chat_id": private_chat_id,
+        "conn_id": id(websocket),
         "online_count": manager.get_room_connections(room_id) if room_id else 0,
     }
-    await manager.send_personal_message(welcome, user_id)
+    # 欢迎消息必须只发给当前连接；send_personal_message 会发给该用户全部
+    # 连接，可能把当前连接的 conn_id 写进同一终端其他连接的 scope。
+    await websocket.send_text(json.dumps(welcome, ensure_ascii=False))
 
     try:
         while True:
@@ -267,16 +314,57 @@ async def _handle_ws_connection(
             private_chat_id=private_chat_id,
             conn_id=id(websocket),
         )
-        # 房间/私聊连接断开时，若用户仍保持全局通知通道，则视为仍在线。
+        # 房间/私聊连接断开时，只判断当前登录会话是否仍有其他 WS。
+        # 不能把“用户任意终端仍在线”当作当前终端在线。
         _set_session_offline_if_no_ws(db, session_id, user_id)
 
 
 def _set_session_offline_if_no_ws(db: Session, session_id: Optional[str], user_id: int) -> None:
     """用户所有 WebSocket 连接都断开时，进入离线判定宽限期。
 
-    具体是否置为离线由后台 70 秒同步任务统一判定，避免网络抖动或
-    客户端 3 秒自动重连期间被立即标为离线。
+    具体是否置为离线由后台同步任务按 OFFLINE_GRACE_SECONDS 统一判定。
     """
-    if not session_id or manager.has_notification_connection(user_id):
+    if not session_id or manager.has_session_connection(user_id, session_id):
         return
-    logger.info(f"用户 {user_id} 的 WebSocket 连接已全部断开，进入离线宽限期")
+    try:
+        if mark_session_disconnected(db, session_id):
+            logger.info(f"用户 {user_id} 的 WebSocket 连接已全部断开，进入离线宽限期")
+    except Exception as e:
+        logger.warning(f"记录会话 {session_id} 最后断开时间失败: {e}")
+
+
+def _validate_ws_session(
+    db: Session,
+    websocket: WebSocket,
+    session_id: str,
+    payload: dict,
+    user_id: int,
+) -> bool:
+    """在恢复登录会话前验证 token 是否仍与该会话同步。"""
+    token_user_id = payload.get("sub")
+    try:
+        token_user_id = int(token_user_id)
+    except (ValueError, TypeError):
+        token_user_id = None
+    if token_user_id != user_id:
+        logger.warning(f"WebSocket 会话 {session_id} 与 token 用户不匹配")
+        asyncio.create_task(websocket.close(code=4001, reason="会话与 Token 不匹配"))
+        return False
+
+    session = get_session_by_session_id(db, session_id)
+    if session is None or session.user_id != user_id or not session.is_active:
+        logger.warning(f"登录会话 {session_id} 不存在、用户不匹配或已登出，拒绝 WebSocket 连接")
+        asyncio.create_task(websocket.close(code=4001, reason="登录会话已失效"))
+        return False
+
+    session_expires_at = as_naive_utc(session.expires_at)
+    if session_expires_at is not None and session_expires_at <= utc_now():
+        logger.warning(f"登录会话 {session_id} 已过期，拒绝 WebSocket 连接")
+        asyncio.create_task(websocket.close(code=4001, reason="登录会话已过期"))
+        return False
+
+    if not update_session_active(db, session_id, user_id=user_id, is_active=True):
+        logger.warning(f"登录会话 {session_id} 更新失败，拒绝 WebSocket 连接")
+        asyncio.create_task(websocket.close(code=4001, reason="登录会话已失效"))
+        return False
+    return True

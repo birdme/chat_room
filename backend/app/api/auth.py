@@ -1,6 +1,8 @@
 """
 认证 API 路由
 """
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
@@ -9,7 +11,7 @@ from app.schemas.user import (
     UserCreate, UserLogin, UserResponse, TokenResponse, UserUpdate,
 )
 from app.services.auth_service import AuthService
-from app.core.security import get_current_active_user
+from app.core.security import get_current_active_user, get_current_session_id
 from app.models.user import User
 
 router = APIRouter(prefix="/api/auth", tags=["认证"])
@@ -32,6 +34,7 @@ def _build_client_info(request: Request) -> dict:
     mobile_keywords = ["mobile", "android", "iphone", "ipad", "phone"]
     client_info["terminal_type"] = "mobile" if any(k in ua for k in mobile_keywords) else "pc"
     return client_info
+
 
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
@@ -63,6 +66,22 @@ def login(data: UserLogin, request: Request, db: Session = Depends(get_db)):
 @router.get("/me", response_model=UserResponse)
 def get_me(current_user: User = Depends(get_current_active_user)):
     return AuthService.get_profile(current_user)
+
+
+@router.post("/refresh", response_model=TokenResponse)
+def refresh_token(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    session_id: Optional[str] = Depends(get_current_session_id),
+):
+    """刷新当前终端 token；必须使用携带 session_id 的有效 token。"""
+    result = AuthService.refresh_token(db, current_user, session_id)
+    _raise_auth_failure(result)
+    return TokenResponse(
+        access_token=result.access_token,
+        expires_in=result.expires_in,
+        user=UserResponse.model_validate(result.user),
+    )
 
 
 @router.put("/me", response_model=UserResponse)

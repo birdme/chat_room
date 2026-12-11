@@ -61,7 +61,10 @@
 - 认证：JWT (HS256) + bcrypt 密码哈希
 - 文件存储：本地文件系统（流式写入，1MB 分块）
 - 配置：Pydantic Settings（支持环境变量覆盖）
-- 前端：Vue 3 + Vite + Element Plus + Pinia + Vue Router + axios
+- 前端：Vue 3 + Vite 5 + Element Plus 2 + Pinia + Vue Router + axios
+- 前端按需引入：`unplugin-vue-components` + `ElementPlusResolver`，组件、指令与样式随模板使用自动进入产物
+- 前端工程化：ESLint 8 + Prettier，提供 `npm run lint` / `npm run build`
+- 函数式 API（`ElMessage` / `ElMessageBox`）在主入口显式引入组件样式；`zh-cn` 语言包由根组件 `ElConfigProvider` 注入
 
 ---
 
@@ -71,7 +74,7 @@
 - 用户注册（邮箱+密码，可选昵称/头像；昵称为空时默认取邮箱 `@` 前内容）
 - 用户登录（仅邮箱 + 密码；`username` 不作为登录标识）
 - 获取/更新个人资料（GET/PUT /api/auth/me）
-- JWT 令牌认证（30 分钟过期）
+- JWT 令牌认证（默认 4 小时过期，可通过 `ACCESS_TOKEN_EXPIRE_MINUTES` 覆盖）
 
 ### 2.2 聊天室模块
 - 创建聊天室
@@ -231,12 +234,16 @@
 | terminal_type | VARCHAR(20) | DEFAULT 'pc' | 终端类型：pc / mobile |
 | is_active | BOOLEAN | DEFAULT TRUE | 是否活跃（退出登录设置为 False） |
 | created_at | DATETIME | DEFAULT CURRENT_TIMESTAMP | 创建时间 |
-| expires_at | DATETIME | 可空 | 过期时间（默认 Token 过期时间，即 30 分钟） |
+| last_seen_at | DATETIME | 可空 | 最近一次有效连接/心跳时间 |
+| last_disconnected_at | DATETIME | 可空 | 该终端全部 WebSocket 断开的时间，作为离线宽限期起点 |
+| expires_at | DATETIME | 可空 | 过期时间（默认 Token 过期时间，即 4 小时） |
 
 **说明**：
 - 登录成功后创建会话记录，`is_active` 默认 `True`，`expires_at` 默认 `now + ACCESS_TOKEN_EXPIRE_MINUTES` 分钟
-- 退出登录时 `is_active` 置为 `False`
-- 房间/私聊 WebSocket 断开时，若该用户仍保持全局通知通道，会话仍视为活跃；所有 WebSocket 连接均断开后，根据 `session_id` 将对应会话置为 `False`
+- 登录时 `ip` 先按终端归一化规则处理再落库，同一 `(归一化 IP, terminal_type)` 的旧活跃会话会被置为 `False`
+- WebSocket 建连成功及收到有效心跳时更新 `last_seen_at`，并清除 `last_disconnected_at`
+- 房间/私聊 WebSocket 断开时，若该 `session_id` 仍有任意 WebSocket 连接，会话保持活跃；该终端全部连接断开后仅记录 `last_disconnected_at`，由后台同步在超过宽限期后置为 `False`
+- 退出登录时立即将对应会话 `is_active` 置为 `False`
 - 查询活跃会话时，`expires_at` 已过期的会话自动视为不活跃
 - 同一用户可以有多个活跃会话（不同终端使用不同 `session_id`），互不影响
 
@@ -543,6 +550,28 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 - 推送格式: `{"type": "new_message_notification", "message": {...MessageResponse...}}`
 - 收到后前端按 `message.room_id` / `message.private_chat_id` + `message.sender_id` 累加未读计数
 
+#### 5.6.5 连接欢迎消息与心跳协议
+
+所有 WebSocket 连接建立后只向当前连接发送 `connected`：
+
+```json
+{
+  "type": "connected",
+  "user_id": 22,
+  "room_id": 5,
+  "private_chat_id": null,
+  "conn_id": 140234567890,
+  "online_count": 3
+}
+```
+
+通知通道额外携带 `"channel": "notifications"`，房间/私聊连接的原 `connected` 字段保持不变。
+
+- `conn_id` 由服务端根据连接对象生成，用于区分同一用户的多条连接
+- 客户端心跳发送 `{"type":"ping"}` 或 `{"type":"ping","conn_id":<服务端值>}`
+- 服务端始终以当前连接作用域中的 `conn_id` 为准，不信任客户端传入值；仅刷新该连接的 `last_pong`
+- 心跳超时只清理对应连接，不影响同一用户的其他终端
+
 #### WebSocket 消息类型
 
 | type | 方向 | 说明 |
@@ -564,6 +593,14 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 | `connected` | S→C | 连接成功欢迎消息 |
 | `new_message_notification` | S→C | 全局未读通知（`/ws/notifications` 推送） |
 | `error` | S→C | 错误消息 |
+
+WebSocket 关闭码：
+
+| 关闭码 | 场景 |
+|--------|------|
+| 4001 | 无效 Token、Token 缺少用户信息、用户不存在、登录会话失效/过期、会话与 Token 不匹配 |
+| 4003 | 非房间成员、非私聊参与者 |
+| 4004 | 房间不存在、私聊会话不存在 |
 
 ## 6. 错误码设计
 
@@ -620,7 +657,7 @@ JSONL 文件写入在文件锁保护下执行（`FileLock`），防止多进程�
 ### 7.1 认证与授权
 
 - 密码使用 bcrypt 哈希存储（`passlib[bcrypt]`）
-- 单 JWT Token 认证（HS256 + SECRET_KEY），默认 30 分钟过期
+- 单 JWT Token 认证（HS256 + SECRET_KEY），默认 240 分钟过期
 - `SECRET_KEY` 可通过环境变量注入（生产环境必须设置，默认值仅用于开发）
 - WebSocket 连接通过 token query parameter 验证
 
@@ -789,8 +826,9 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 
 ### 10.2 容错机制
 
-- WebSocket 断线自动重连（前端 3s 重试）
-- 心跳保活检测：客户端每 30s `ping`，服务端回复 `pong`
+- WebSocket 断线自动重连（前端默认 3s 重试，可通过 `VITE_WS_RECONNECT_INTERVAL_MS` 覆盖）
+- 心跳保活检测：客户端默认每 25s 发送 `ping`，服务端默认每 45s 检查一次，连接 60s 无心跳判超时
+- 登录会话离线宽限期默认 180s，后台每 70s 按 `session_id` 同步一次；全部时长均集中在后端 Settings 与前端 `realtimeConfig.js`
 - 全局异常中间件：自定义业务异常兜底为 4xx
 - 文件上传流式写入（1MB 分块），失败时不会留下不完整大文件
 - 消息软删除（`is_deleted`），不真正删除记录
@@ -823,6 +861,7 @@ SQLAlchemy joinedload(Message.sender) 联合加载发送者信息
 | v2.9 | 2026-12-11 | **登录身份收敛**：登录明确为邮箱唯一标识；`username` 仅作为兼容字段且必须与邮箱一致；前端登录表单改为提交 `email/password` |
 | v3.0 | 2026-12-11 | **多终端会话去重与展示**：会话按 `(归一化IP, terminal_type)` 去重，本机回环/IPv6 映射地址归一；重复登录保留最新记录；退出时按终端批量失效；侧边栏终端列表修复遮挡；测试用例并入 `tests/` 目录 |
 | v3.1 | 2026-12-11 | **登录会话在线状态可靠性**：服务启动清理残留假在线会话；后台 70 秒同步数据库会话与 WebSocket 连接；断线保留宽限期；心跳精确返回 `conn_id`；全局通知连接恢复对应会话 |
+| v3.2 | 2026-12-11 | **实时状态与前端构建收敛**：会话在线改为 `last_disconnected_at` 起算 180 秒宽限期并按 `session_id` 粒度同步；心跳时序统一配置并精确到连接；Element Plus 改按需引入，补齐 ESLint 配置，构建移除大 chunk 警告 |
 
 ## 12. 界面设计与交互说明
 
@@ -1477,15 +1516,16 @@ start D:\chat_room\demo\index.html
 
 | 事件 | 操作 | 说明 |
 |------|------|------|
-| 登录成功 | 创建 `login_sessions` 记录 | `is_active = True`，`expires_at = now + 30min`（与 Token 过期时间一致） |
+| 登录成功 | 创建 `login_sessions` 记录 | `is_active = True`，`expires_at = now + 240min`（与 Token 过期时间一致） |
 | 注册成功 | 创建 `login_sessions` 记录（注册即登录） | 同上 |
-| WebSocket 建立连接 | 从 JWT token 中获取 `session_id`，更新对应会话 `is_active = True`；聊天连接与全局通知连接均适用 | 保证任一实时通道活跃时会话在线 |
-| WebSocket 断开 | 全部 WebSocket 连接断开后进入离线宽限期，不再立即置离线；后台同步任务在超过宽限期后置为 `False` | 避免页面切换、短暂断线或 3 秒自动重连期间误下线 |
+| WebSocket 建立连接 | 从 JWT token 中获取 `session_id`，更新对应会话 `is_active = True`、`last_seen_at = now` 并清除 `last_disconnected_at`；聊天连接与全局通知连接均适用 | 保证任一实时通道活跃时会话在线 |
+| WebSocket 心跳 | 收到该连接有效 `ping`/`pong` 时更新 `last_pong` 与对应会话 `last_seen_at` | 心跳必须按 `conn_id` / `session_id` 精确更新 |
+| WebSocket 断开 | 该 `session_id` 的最后一个连接断开时记录 `last_disconnected_at`，不立即置离线；后台同步超过 180s 宽限期后置为 `False` | 避免页面切换、短暂断线或 3 秒自动重连期间误下线 |
 | 主动退出登录 | 精确失效 JWT 中的当前 `session_id`；若同一 `(归一化IP, terminal_type)` 存在多次登录记录，则一并失效，并仅关闭该终端的 WebSocket 连接 | 调用 `POST /api/sessions/logout`；无 `session_id` 时兼容旧逻辑退出全部终端 |
 | 查询活跃会话（`GET /api/sessions/active`） | 先检查 `expires_at`，已过期则自动置为 `False` | 防止 Token 过期但 WS 连接仍活跃的异常状态 |
-| 后端启动 | 以数据库 Session 调用会话同步逻辑，将所有无实时连接的历史 active 会话置为 `False` | 避免服务重启后残留假在线状态 |
-| 周期同步 | 每 70 秒比较数据库 active 会话与 WebSocket 管理器在线用户；无连接且登录时间超过 70 秒的会话置为 `False` | 兼顾心跳、自动重连与状态一致性 |
-| 服务关闭 | 取消周期任务，统一关闭全部 WebSocket，并清理连接、房间、私聊和通知映射 | 保证退出路径可复用且状态不残留 |
+| 后端启动 | 清空内存连接后同步一次；仅将最后断开/最近在线时间已超过 180s 宽限期的历史 active 会话置为 `False` | 避免重启后假在线，同时保留宽限期内的合法重连窗口 |
+| 周期同步 | 每 70 秒比较数据库 active 会话的 `session_id` 与 WebSocket 在线会话集合；无连接且超过 180s 宽限期的会话置为 `False` | 多终端按会话粒度判定，不因同一用户另一终端在线而整体保活 |
+| 服务关闭 | 取消周期任务，统一关闭全部 WebSocket，并强制同步全部活跃会话为离线 | 保证退出路径可复用且状态不残留 |
 
 **JWT Token 与 Session 的关联：**
 ```json
@@ -1994,7 +2034,16 @@ uni.onSocketClose(() => {
 | 聊天室消息 | WT-008 ~ WT-013 | 发送、接收、撤回、删除 |
 | 私聊消息 | WT-014 ~ WT-018 | 发送、接收、撤回、删除 |
 | 断线重连 | WT-019 ~ WT-024 | 网络断开、重连恢复、消息续发 |
-| 消息管理 | WT-025 ~ WT-035 | 消息已读、未读计数、通知通道 |
+| 消息管理 | WT-025 ~ WT-037 | 消息已读、未读计数、通知通道、conn_id 隔离与伪造防护 |
+
+测试文档按模块拆分维护，当前对应关系：
+
+| 测试文档 | 覆盖范围 |
+|----------|----------|
+| `tests/websocket_notifications.md` | 通知通道、未读角标、心跳隔离 |
+| `tests/multi_terminal_sessions.md` | 终端去重、会话在线状态、宽限期、单终端登出 |
+| `tests/room_invite.md` | 聊天室公开性、邀请、同意/拒绝 |
+| `tests/auth_and_room_display.md` | 邮箱登录、用户显示模式、房间列表计数与删除 |
 
 ### 安全（ST）
 
@@ -2067,7 +2116,7 @@ uni.onSocketClose(() => {
 | **技术栈** | **Python 3.13 + FastAPI + SQLAlchemy 2.0 + SQLite + WebSocket** |
 | **启动入口** | `backend\run.py` → `app/__init__.py::create_app()` |
 | **数据库** | SQLite (`backend/data/chat.db`)，使用 SQLAlchemy ORM |
-| **认证方式** | JWT (HS256, 30 分钟过期) + bcrypt 密码哈希 |
+| **认证方式** | JWT (HS256, 默认 240 分钟过期) + bcrypt 密码哈希 |
 | **配置** | Pydantic Settings（SECRET_KEY / DATABASE_URL / ALLOWED_ORIGINS 支持环境变量覆盖） |
 | **运行端口** | 8000 |
 
@@ -2170,7 +2219,7 @@ backend/app/
 |-------------|------------|------|
 | 消息 JSONL 文件存储 | ✅ JSONL 文件 + `messages` 表索引 | ✅ 已恢复（2026-11-24） |
 | 消息 ID `{sender_id}_{timestamp_ms}` | 数据库自增整数 ID | ✅ 简化 |
-| 双 Token 机制（2h + 7d） | 单 JWT Token（30 分钟） | ✅ 简化 |
+| 双 Token 机制（2h + 7d） | 单 JWT Token（默认 4 小时） | ✅ 简化 |
 | 邮箱验证码登录 | 用户名/邮箱+密码登录 | ✅ 简化 |
 | 文件上传一次性读入 | 1MB 流式写入 | ✅ 已完成 |
 | Excel 等脚本/文档类扩展可上传 | 扩展白名单已收紧（排除可执行/可渲染类型） | ✅ 已修复 |
@@ -2291,23 +2340,27 @@ backend/app/
 - 数据库 `login_sessions.is_active` 是终端列表与在线状态展示的唯一持久化来源。
 - WebSocket 管理器中的 `active_connections` 是当前进程内的实时连接来源。
 - 登录会话与实时连接的同步规则：
-  1. 后端启动时清空内存连接状态，并同步清理数据库中所有仍为 `active` 的历史会话，防止服务重启后的假在线。
+  1. 后端启动时清空内存连接状态并执行一次同步；仅清理超过宽限期仍未重连的历史活跃会话，宽限期内的会话保留重连窗口。
   2. 正常运行时每 70 秒执行一次同步。
-  3. 用户没有任何 WebSocket 连接时进入宽限期；会话创建时间距今不足 70 秒则保留，超过 70 秒仍未重连才置为离线。
-  4. 过期会话优先按 `expires_at` 清理，与 Token 过期规则保持一致。
-  5. 只要用户存在任一 WebSocket 连接，该用户全部 active 会话均不被后台任务下线；单个终端精确下线由登出和会话恢复流程处理。
-- 70 秒宽限期大于客户端 25 秒心跳间隔、服务端 45 秒心跳检查间隔和客户端 3 秒自动重连间隔，用于覆盖瞬时网络抖动与页面切换。
+  3. 同步粒度为 `session_id`，不是用户；同一用户 A 终端在线不能保住 B 终端的过期会话。
+  4. 某终端最后一个 WebSocket 断开时写入 `last_disconnected_at`；距该时间不足 180 秒时保留，超过宽限期仍未重连才置为离线。
+  5. 旧数据缺少 `last_disconnected_at` 时退化使用 `last_seen_at`；两者都为空时直接判定可离线。
+  6. 过期会话优先按 `expires_at` 清理，与 Token 过期规则保持一致。
+  7. 服务关闭时跳过宽限期，强制将全部活跃会话置为离线。
+- 默认时序为：客户端心跳 25s < 服务端检查 45s < 心跳超时 60s < 离线宽限期 180s；同步间隔 70s 只决定状态落库的及时性。
 
 #### 17.11.2 WebSocket 连接恢复与心跳
 
-- 全局通知连接建立时从 JWT 提取 `session_id`，调用会话恢复逻辑将对应记录置为 `active`。
+- 全局通知连接、房间连接与私聊连接建立时均从 JWT 提取 `session_id`，恢复对应记录为 `active` 并刷新 `last_seen_at`。
 - 连接欢迎消息返回服务端生成的 `conn_id`；客户端收到 `pong` 应答时携带该 ID，服务端据此精确更新对应连接的 `last_pong`。
 - 心跳超时连接统一走 `manager.disconnect()`，确保 `active_connections`、房间映射、私聊映射和 `notification_connections` 同步清理。
+- 前端 `realtimeConfig.js` 与后端 Settings 使用同一组时序约束：`reconnect < heartbeat timeout < offline grace + sync interval`。
 
 #### 17.11.3 关键测试点
 
-- 后端重启后数据库无假在线会话。
-- 刚断开的 70 秒内会话不被误判离线。
-- 超过 70 秒且未重新建立 WebSocket 的会话被置为离线。
+- 后端重启后超过宽限期的历史假在线会话被清理，宽限期内的会话仍可重连。
+- 创建已久但刚断开的会话，在 180 秒宽限期内不被误判离线。
+- 超过 180 秒且未重新建立 WebSocket 的会话被置为离线。
+- 同一用户一条连接持续心跳，另一条超时连接仍被精确清理。
 - 过期 active 会话在查询或同步时被清理。
 - 服务关闭会取消后台任务并关闭全部连接。

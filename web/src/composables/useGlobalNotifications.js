@@ -2,6 +2,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { useUnreadStore } from '@/stores/unread'
+import { realtimeConfig } from '@/utils/realtimeConfig'
 
 export function useGlobalNotifications() {
   const route = useRoute()
@@ -70,13 +71,15 @@ export function useGlobalNotifications() {
         if (ws && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'ping', conn_id: currentConnId() }))
         }
-      }, 25000)
+      }, realtimeConfig.heartbeatIntervalMs)
     }
 
     ws.onmessage = (event) => {
       try {
         const data = JSON.parse(event.data)
-        if (data.type === 'pong') {
+        if (data.type === 'connected') {
+          wsConnId = data.conn_id ?? wsConnId
+        } else if (data.type === 'pong') {
           // 收到心跳响应，保持连接活跃。
         } else if (data.type === 'new_message_notification') {
           const message = data.message
@@ -97,7 +100,7 @@ export function useGlobalNotifications() {
     ws.onclose = () => {
       connected.value = false
       if (!disposed) {
-        reconnectTimer = setTimeout(connect, 3000)
+        reconnectTimer = setTimeout(connect, realtimeConfig.reconnectIntervalMs)
       }
     }
   }
