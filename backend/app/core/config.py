@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "./data/uploads"
     MAX_UPLOAD_SIZE: int = 100 * 1024 * 1024  # 100MB
     STATIC_URL_PREFIX: str = "/static"
+    # 前端静态资源：离线部署时由后端同源提供，默认关闭以保持开发模式不变
+    SERVE_FRONTEND: bool = False
+    FRONTEND_DIST: str = "../web/dist"
+    ENABLE_DOCS: bool = True
     ALLOWED_EXTENSIONS: set = {
         # 图片（排除 svg/html：可被浏览器渲染为可执行内容，存在 XSS 风险）
         "jpg", "jpeg", "png", "gif", "bmp", "webp",

@@ -198,3 +198,22 @@
 - 聊天室前端补充成员角色展示、管理员设置与邀请流程
 - 新增后端 API/权限/实时连接测试与前端 Vitest 用例；后端 79 项、前端 62 项全部通过
 - 修正 `test_api_final.py` 被 pytest 误收集的问题，手工联调脚本明确标记为非测试
+
+### 2026-12-11 — 前端测试覆盖率补强
+- 新增 AppLayout、App、MainLayout、Welcome、Register 视图测试
+- 补齐 Channels、Settings、ChatRoom、PrivateChat 的创建/删除/邀请/导出/下载/上传/分页/重连与失败分支
+- 前端 Vitest 由 62 项增至 144 项，全部通过
+- `src/**` 覆盖率：语句 99.66%、分支 88.70%、函数 90.12%
+- `npm run build` 与 `npx eslint . --ext .vue,.js,.jsx,.cjs,.mjs` 均通过
+
+### 2026-12-12 — Windows 离线安装包
+- `dist_offline/ChatRoom-Setup-1.0.0-windows-x64.exe`：7z 自解压 + 内置 Python 3.13，约 27 MB
+- 验证安装/启动/重复启动/停止/卸载；卸载默认保留聊天数据到同级 `ChatRoom-data-<时间>`
+- 安装脚本与批处理改为纯 ASCII，避免中文 Windows 代码页下批处理被截断
+
+### 2026-12-12 — Windows 便携版
+- `dist_portable/ChatRoom-Portable-1.0.0-windows-x64.zip`：解压后双击 `start.bat` 即用，无需安装
+- 首次启动自动生成 `config/chatroom.env`（随机 SECRET_KEY、端口、绝对路径）并放行防火墙端口
+- 启动器等待健康检查通过后打开浏览器，重复双击不会重复拉起进程
+- 实测：解压 → 启动 → 注册接口 201 → 重复启动复用 → `stop.bat` 停止 → 再次启动
+- 便携包与安装包共用同一套内置 Python 运行时，约 37 MB

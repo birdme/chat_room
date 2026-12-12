@@ -101,6 +101,9 @@ def create_app() -> FastAPI:
         version=settings.PROJECT_VERSION,
         description=settings.PROJECT_DESCRIPTION,
         lifespan=lifespan,
+        docs_url="/docs" if settings.ENABLE_DOCS else None,
+        redoc_url="/redoc" if settings.ENABLE_DOCS else None,
+        openapi_url="/openapi.json" if settings.ENABLE_DOCS else None,
     )
 
     # CORS 中间件（最先注册，确保跨域最先处理）
@@ -133,5 +136,13 @@ def create_app() -> FastAPI:
     @app.get("/api/health")
     def health_check():
         return {"status": "ok", "version": settings.PROJECT_VERSION}
+
+    # 生产环境：同源托管前端构建产物（Vue Router 使用 hash 模式，无需 SPA 回退）
+    if settings.SERVE_FRONTEND:
+        frontend_dir = os.path.abspath(settings.FRONTEND_DIST)
+        if os.path.isfile(os.path.join(frontend_dir, "index.html")):
+            app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
+        else:
+            logger.warning(f"[frontend] 未找到前端构建产物: {frontend_dir}")
 
     return app

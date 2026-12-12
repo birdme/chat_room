@@ -164,4 +164,33 @@ describe('useGlobalNotifications', () => {
     expect(FakeWebSocket.instances).toHaveLength(count)
     expect(ws.readyState).toBe(FakeWebSocket.CLOSED)
   })
+
+  it('handles pongs, server errors, malformed frames and notifications without a message', () => {
+    const wrapper = mountHost()
+    const ws = FakeWebSocket.latest
+    ws.open()
+
+    ws.receive({ type: 'pong' })
+    ws.receive({ type: 'new_message_notification' })
+    ws.receive({ type: 'new_message_notification', message: { sender_id: 3 } })
+    ws.receive({ type: 'unknown' })
+    ws.receive('not-json')
+
+    const unread = useUnreadStore()
+    expect(unread.total_unread).toBe(0)
+    wrapper.unmount()
+  })
+
+  it('does not heartbeat after the socket has closed', () => {
+    vi.useFakeTimers()
+    const wrapper = mountHost()
+    const ws = FakeWebSocket.latest
+    ws.open()
+    ws.serverClose()
+
+    vi.advanceTimersByTime(25000)
+
+    expect(ws.sent).toHaveLength(0)
+    wrapper.unmount()
+  })
 })

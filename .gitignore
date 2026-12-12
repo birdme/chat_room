@@ -11,6 +11,14 @@ venv/
 .DS_Store
 # Build output
 web/dist/
+web/coverage/
 web/*/AppData/
 web/tmp_test.json
 chat.db
+.pytest_cache/
+# 本地打包/测试目录（体积大，且含部署脚本的明文凭据）
+build_offline/
+dist_offline/
+dist_portable/
+portable_test/
+$t/

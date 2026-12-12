@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { reactive } from 'vue'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FakeWebSocket, installFakeWebSocket } from '../helpers/fakeWebSocket'
@@ -79,13 +80,23 @@ describe('PrivateChat', () => {
     installFakeWebSocket()
     vi.clearAllMocks()
     localStorage.setItem('token', 'jwt-token')
+    route.params = reactive({ userId: '5' })
     localStorage.setItem(
       'currentUser',
       JSON.stringify({ id: 1, username: 'alice@example.com' })
     )
-    route.params = { userId: '5' }
     request.get.mockResolvedValue(peer)
+    request.post = vi.fn().mockResolvedValue({})
     messageApi.listPrivate.mockResolvedValue(history)
+    Object.defineProperty(URL, 'createObjectURL', {
+      configurable: true,
+      value: vi.fn(() => 'blob:mock'),
+    })
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      configurable: true,
+      value: vi.fn(),
+    })
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   })
 
   it('loads peer info, history and the private socket', async () => {
@@ -238,5 +249,201 @@ describe('PrivateChat', () => {
     const count = FakeWebSocket.instances.length
     await vi.advanceTimersByTimeAsync(60000)
     expect(FakeWebSocket.instances).toHaveLength(count)
+  })
+
+  it('reports initialisation failures', async () => {
+    request.get.mockRejectedValue(new Error('用户不存在'))
+    const { wrapper } = await setupChat()
+
+    expect(ElMessage.error).toHaveBeenCalledWith('用户不存在')
+    expect(FakeWebSocket.instances).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('marks itself offline on websocket errors', async () => {
+    const { wrapper } = await setupChat()
+    const ws = FakeWebSocket.latest
+    ws.open()
+    ws.fail()
+    await flushPromises()
+
+    expect(wrapper.find('.status-dot').classes()).toContain('offline')
+    wrapper.unmount()
+  })
+
+  it('handles server errors, pongs and malformed frames', async () => {
+    const { wrapper } = await setupChat()
+    const ws = FakeWebSocket.latest
+    ws.open()
+
+    ws.receive({ type: 'error', message: '私聊已关闭' })
+    ws.receive({ type: 'pong' })
+    ws.receive('not-json')
+    ws.receive({ type: 'unknown' })
+    await flushPromises()
+
+    expect(ElMessage.warning).toHaveBeenCalledWith('私聊已关闭')
+    wrapper.unmount()
+  })
+
+  it('exports the transcript and reports failures', async () => {
+    request.get.mockImplementation((url) => {
+      if (url === '/private/5/export') return Promise.resolve('blob-content')
+      return Promise.resolve(peer)
+    })
+    const { wrapper } = await setupChat()
+    await wrapper.findAll('button').find((b) => b.attributes('title') === '导出聊天记录').trigger('click')
+    await flushPromises()
+
+    expect(request.get).toHaveBeenCalledWith('/private/5/export', {
+      responseType: 'blob',
+    })
+    expect(URL.createObjectURL).toHaveBeenCalled()
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock')
+
+    request.get.mockRejectedValue(new Error('导出受限'))
+    await wrapper.findAll('button').find((b) => b.attributes('title') === '导出聊天记录').trigger('click')
+    await flushPromises()
+    expect(ElMessage.error).toHaveBeenCalledWith('导出受限')
+    wrapper.unmount()
+  })
+
+  it('downloads file messages and reports download failures', async () => {
+    const file_message = {
+      id: 6,
+      sender_id: 5,
+      sender_name: 'Bob',
+      content: 'report.txt',
+      msg_type: 'file',
+      attachments: [{ id: 55, original_name: 'report.txt' }],
+      created_at: '2026-01-01T10:00:00',
+    }
+    messageApi.listPrivate.mockResolvedValue([file_message])
+    request.get.mockImplementation((url) => {
+      if (url === '/messages/files/55/download') return Promise.resolve('file')
+      return Promise.resolve(peer)
+    })
+    const { wrapper } = await setupChat()
+    await wrapper.find('.file-link').trigger('click')
+    await flushPromises()
+
+    expect(request.get).toHaveBeenCalledWith('/messages/files/55/download', {
+      responseType: 'blob',
+    })
+
+    request.get.mockRejectedValue(new Error('文件不存在'))
+    await wrapper.find('.file-link').trigger('click')
+    await flushPromises()
+    expect(ElMessage.error).toHaveBeenCalledWith('文件不存在')
+    wrapper.unmount()
+  })
+
+  it('uploads a file into the private chat and reports failures', async () => {
+    const { wrapper } = await setupChat()
+    const input = wrapper.find('input[type="file"]')
+    Object.defineProperty(input.element, 'files', {
+      configurable: true,
+      value: [new File(['hello'], 'hello.txt', { type: 'text/plain' })],
+    })
+    await input.trigger('change')
+    await flushPromises()
+
+    expect(request.post).toHaveBeenCalledTimes(1)
+    expect(request.post.mock.calls[0][0]).toBe('/messages/upload')
+    expect(ElMessage.success).toHaveBeenCalledWith('文件上传成功')
+
+    Object.defineProperty(input.element, 'files', {
+      configurable: true,
+      value: [],
+    })
+    await input.trigger('change')
+    expect(request.post).toHaveBeenCalledTimes(1)
+
+    Object.defineProperty(input.element, 'files', {
+      configurable: true,
+      value: [new File(['x'], 'x.txt')],
+    })
+    request.post.mockRejectedValue(new Error('超过大小限制'))
+    await input.trigger('change')
+    await flushPromises()
+    expect(ElMessage.error).toHaveBeenCalledWith('超过大小限制')
+    wrapper.unmount()
+  })
+
+  it('navigates back to the welcome page', async () => {
+    const { wrapper } = await setupChat()
+    await wrapper.findAll('button').find((b) => b.text() === '返回').trigger('click')
+
+    expect(router.push).toHaveBeenCalledWith('/')
+    wrapper.unmount()
+  })
+
+  it('reinitialises when the peer changes', async () => {
+    const { wrapper } = await setupChat()
+    request.get.mockResolvedValue({
+      private_chat_id: 43,
+      target_user_id: 6,
+      target_nickname: 'Carol',
+      target_username: 'carol@example.com',
+      target_avatar: null,
+    })
+    messageApi.listPrivate.mockResolvedValue([])
+
+    route.params.userId = '6'
+    await flushPromises()
+
+    expect(request.get).toHaveBeenCalledWith('/private/6')
+    expect(wrapper.text()).toContain('Carol')
+    expect(FakeWebSocket.latest.url).toContain('/ws/private/43')
+    wrapper.unmount()
+  })
+
+  it('renders peer and sender fallbacks for missing profile data', async () => {
+    request.get.mockResolvedValue({
+      private_chat_id: 42,
+      target_user_id: 5,
+      target_nickname: null,
+      target_username: null,
+      target_avatar: null,
+    })
+    messageApi.listPrivate.mockResolvedValue([
+      {
+        id: 1,
+        sender_id: 5,
+        sender_name: null,
+        content: 'no name',
+        msg_type: 'file',
+        attachments: [],
+        created_at: '',
+      },
+    ])
+    const { wrapper } = await setupChat()
+
+    expect(wrapper.text()).toContain('未知用户')
+    expect(wrapper.text()).toContain('📎 no name')
+    expect(wrapper.find('.file-link').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows a fallback warning for websocket errors without a message', async () => {
+    const { wrapper } = await setupChat()
+    FakeWebSocket.latest.open()
+    FakeWebSocket.latest.receive({ type: 'error' })
+    await flushPromises()
+
+    expect(ElMessage.warning).toHaveBeenCalledWith('WebSocket 错误')
+    wrapper.unmount()
+  })
+
+  it('keeps message history when a peer update fails', async () => {
+    const { wrapper } = await setupChat()
+    request.get.mockRejectedValue(new Error('用户已离线'))
+    messageApi.listPrivate.mockResolvedValue([])
+
+    route.params.userId = '6'
+    await flushPromises()
+
+    expect(ElMessage.error).toHaveBeenCalledWith('用户已离线')
+    wrapper.unmount()
   })
 })
