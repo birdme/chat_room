@@ -50,9 +50,8 @@ cd web;     npm test
 
 > 打包与远程部署脚本中的服务器地址、账号等本地配置不纳入版本库。
 
-## 版权
+## 许可证
 
-Copyright © 2026 liudq10. All rights reserved.
+本项目采用 [Apache License 2.0](LICENSE) 开源。
 
-本软件及源代码受版权法保护。未经版权所有者书面许可，不得复制、修改、
-分发、再许可或用于创作衍生作品。详见 [LICENSE](LICENSE)。
+Copyright © 2026 liudq10
