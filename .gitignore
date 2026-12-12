@@ -21,4 +21,3 @@ build_offline/
 dist_offline/
 dist_portable/
 portable_test/
-$t/
