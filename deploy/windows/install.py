@@ -317,6 +317,8 @@ def write_readme(target: Path, port: int) -> None:
 卸载：双击 uninstall.bat，或开始菜单中的“卸载{APP_TITLE}”。
 
 注意：本程序不会注册 Windows 服务，也不会开机自动启动。
+开源许可：本项目自身代码见 LICENSE（Apache-2.0）；内置 Python 运行时、
+Python/npm 依赖等第三方组件的许可证与版权声明见 THIRD-PARTY-NOTICES.md。
 """
     (target / "README.txt").write_text(content, encoding="utf-8", newline="\r\n")
 
@@ -408,6 +410,10 @@ def install(args) -> int:
     copy_tree(bundle / "app" / "web", target / "app" / "web", {"node_modules"})
     copy_tree(bundle / "python", target / "python", {"__pycache__"})
     for name in ("uninstall.py", "uninstall.bat", "install.py", "install.bat"):
+        source = bundle / name
+        if source.is_file():
+            shutil.copy2(source, target / name)
+    for name in ("LICENSE", "THIRD-PARTY-NOTICES.md"):
         source = bundle / name
         if source.is_file():
             shutil.copy2(source, target / name)

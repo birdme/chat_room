@@ -217,3 +217,11 @@
 - 启动器等待健康检查通过后打开浏览器，重复双击不会重复拉起进程
 - 实测：解压 → 启动 → 注册接口 201 → 重复启动复用 → `stop.bat` 停止 → 再次启动
 - 便携包与安装包共用同一套内置 Python 运行时，约 37 MB
+
+### 2026-12-12 — 第三方许可证合规
+- 新增 `tools/gen_third_party_notices.py`，从实际打包的 Python dist-info、npm `node_modules`
+  与 7-Zip 许可文件中自动收集许可证正文，按正文去重生成 `THIRD-PARTY-NOTICES.md`
+- 覆盖 Python 3.13/3.12 运行时、Microsoft VC++ 运行库、41 个 Python 依赖、79 个前端依赖
+  与 7-Zip SFX 外壳；缺失许可证文件的 npm 包按 MIT 标准条文补齐
+- Windows 安装包、Windows 便携包、Linux 便携包均内置 `LICENSE` 与
+  `THIRD-PARTY-NOTICES.md`，安装/便携说明与 README 同步补充许可证指引

@@ -21,3 +21,5 @@
   然后以管理员身份运行一次 start.bat 以放行新端口。
 - 如果局域网无法访问，可删除 config\.firewall_ready 后重新运行 start.bat，
   或手动在 Windows 防火墙放行对应 TCP 端口。
+- 开源许可：本项目自身代码见 LICENSE（Apache-2.0）；内置 Python 运行时、
+  Python/npm 依赖等第三方组件的许可证与版权声明见 THIRD-PARTY-NOTICES.md。

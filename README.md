@@ -54,4 +54,7 @@ cd web;     npm test
 
 本项目采用 [Apache License 2.0](LICENSE) 开源。
 
+发行包内置的 Python 运行时、Python/npm 依赖等第三方组件的许可证与版权声明
+见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+
 Copyright © 2026 liudq10

@@ -24,4 +24,6 @@
     ufw:        sudo ufw allow 8010/tcp
     firewalld:  sudo firewall-cmd --permanent --add-port=8010/tcp && sudo firewall-cmd --reload
 - 如需后台常驻/开机自启，可配合 systemd 使用，ExecStart 指向本目录 start.sh。
+- 开源许可：本项目自身代码见 LICENSE（Apache-2.0）；内置 Python 运行时、
+  Python/npm 依赖等第三方组件的许可证与版权声明见 THIRD-PARTY-NOTICES.md。
 
