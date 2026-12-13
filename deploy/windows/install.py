@@ -20,7 +20,7 @@ from pathlib import Path
 
 LEGACY_SERVICE_NAME = "ChatRoom"
 APP_TITLE = "内网聊天室"
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 DEFAULT_DIR = r"C:\ChatRoom"
 DEFAULT_PORT = 8000
 FIREWALL_RULE = "ChatRoom (TCP {port})"

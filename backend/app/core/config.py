@@ -15,7 +15,7 @@ class Settings(BaseSettings):
 
     # 项目信息
     PROJECT_NAME: str = "Chat Room API"
-    PROJECT_VERSION: str = "1.0.0"
+    PROJECT_VERSION: str = "1.1.0"
     PROJECT_DESCRIPTION: str = "A real-time chat room application"
 
     # 服务配置
