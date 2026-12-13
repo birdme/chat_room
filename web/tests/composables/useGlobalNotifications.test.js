@@ -193,4 +193,108 @@ describe('useGlobalNotifications', () => {
     expect(ws.sent).toHaveLength(0)
     wrapper.unmount()
   })
+
+  it('rebuilds a stale notification socket when the page resumes', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    })
+    const wrapper = mountHost()
+    const first = FakeWebSocket.latest
+    first.open()
+
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(60000)
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+
+    expect(FakeWebSocket.instances).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('only probes the notification socket after a short background stay', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    })
+    const wrapper = mountHost()
+    const ws = FakeWebSocket.latest
+    ws.open()
+
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(5000)
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+
+    expect(FakeWebSocket.instances).toHaveLength(1)
+    expect(ws.sent.map((raw) => JSON.parse(raw).type)).toContain('ping')
+    wrapper.unmount()
+  })
+
+  it('keeps counting unread after resuming from a long background stay', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    })
+    const wrapper = mountHost()
+    const first = FakeWebSocket.latest
+    first.open()
+
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(61000)
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+
+    const resumed = FakeWebSocket.latest
+    resumed.open()
+    resumed.receive({
+      type: 'new_message_notification',
+      message: { room_id: 8, sender_id: 4 },
+    })
+
+    expect(useUnreadStore().get_unread('room_8')).toBe(1)
+    wrapper.unmount()
+  })
+
+  it('disconnects while offline and reconnects on the online event', async () => {
+    const wrapper = mountHost()
+    const ws = FakeWebSocket.latest
+    ws.open()
+
+    window.dispatchEvent(new Event('offline'))
+    await nextTick()
+    expect(ws.readyState).toBe(FakeWebSocket.CLOSED)
+
+    window.dispatchEvent(new Event('online'))
+    await nextTick()
+    expect(FakeWebSocket.latest).not.toBe(ws)
+    wrapper.unmount()
+  })
 })

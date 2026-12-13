@@ -1,0 +1,35 @@
+{
+  "id": "/",
+  "name": "内网聊天室",
+  "short_name": "聊天室",
+  "description": "局域网内部使用的实时聊天室，支持频道、私聊与文件传输。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "/#/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "background_color": "#409eff",
+  "theme_color": "#409eff",
+  "categories": ["social", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/pwa-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/pwa-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/pwa-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

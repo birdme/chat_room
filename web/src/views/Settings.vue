@@ -21,7 +21,7 @@
         :model="form"
         :rules="rules"
         label-width="100px"
-        style="max-width: 400px"
+        class="settings-form"
         @submit.prevent="handleChangePassword"
       >
         <el-form-item label="当前密码" prop="oldPassword">
@@ -41,6 +41,27 @@
       </el-form>
     </el-card>
 
+    <el-card class="settings-card">
+      <template #header>
+        <span>安装应用</span>
+      </template>
+      <InstallPrompt variant="card" />
+      <div class="app-version">
+        当前版本 v{{ pwaState.version }}
+        <el-button
+          v-if="pwaState.need_refresh"
+          link
+          type="primary"
+          @click="revealPwaUpdate"
+        >
+          发现新版本，去更新
+        </el-button>
+      </div>
+      <div v-if="is_standalone" class="install-state">
+        当前已从桌面图标以独立窗口运行。
+      </div>
+    </el-card>
+
     <div class="logout-section">
       <el-button type="danger" :icon="SwitchButton" @click="handleLogout">退出登录</el-button>
     </div>
@@ -54,9 +75,13 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { SwitchButton } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { userApi } from '@/api/user'
+import InstallPrompt from '@/components/InstallPrompt.vue'
+import { useInstallPrompt } from '@/composables/useInstallPrompt'
+import { pwaState, revealPwaUpdate } from '@/pwa/pwaState'
 
 const router = useRouter()
 const userStore = useUserStore()
+const { is_standalone } = useInstallPrompt()
 
 const formRef = ref(null)
 const loading = ref(false)
@@ -140,7 +165,52 @@ const handleLogout = async () => {
 .settings-card {
   margin-bottom: 20px;
 }
+.settings-form {
+  max-width: 400px;
+}
+.install-state {
+  font-size: 13px;
+  color: #67c23a;
+}
+.app-version {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13px;
+  color: #909399;
+}
 .logout-section {
   margin-top: 32px;
+}
+
+@media (max-width: 768px) {
+  .settings-page {
+    padding: 16px 12px;
+    padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+  }
+  .settings-form {
+    max-width: none;
+  }
+  .settings-card :deep(.el-card__body) {
+    padding: 14px 12px;
+  }
+  /* Element Plus 行内 label-width 会压缩输入框，窄屏改为上下排列 */
+  .settings-card :deep(.el-form-item) {
+    display: block;
+  }
+  .settings-card :deep(.el-form-item__label) {
+    display: block;
+    width: auto !important;
+    padding: 0 0 6px;
+    text-align: left;
+  }
+  .settings-card :deep(.el-form-item__content) {
+    margin-left: 0 !important;
+  }
+  .settings-card :deep(.el-form-item .el-button) {
+    width: 100%;
+  }
 }
 </style>

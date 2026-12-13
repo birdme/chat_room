@@ -13,6 +13,7 @@ describe('realtimeConfig', () => {
 
     expect(realtimeConfig.heartbeatIntervalMs).toBe(25000)
     expect(realtimeConfig.reconnectIntervalMs).toBe(3000)
+    expect(realtimeConfig.staleAfterHiddenMs).toBe(30000)
   })
 
   it('parses positive integer env values', async () => {

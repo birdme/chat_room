@@ -267,6 +267,30 @@ class TestMiddleware:
         response = asyncio.run(middleware.dispatch(_request(), raise_unknown))
         assert response.status_code == 500
 
+    @pytest.mark.parametrize(
+        "path,no_cache",
+        [
+            ("/", True),
+            ("/index.html", True),
+            ("/sw.js", True),
+            ("/manifest.webmanifest", True),
+            ("/assets/index-abc.js", "immutable"),
+        ],
+    )
+    def test_frontend_cache_headers(self, path, no_cache):
+        middleware = middleware_module.FrontendCacheMiddleware(app=None)
+
+        response = asyncio.run(
+            middleware.dispatch(_request(path), lambda request: _response())
+        )
+
+        if no_cache is True:
+            assert response.headers["cache-control"] == "no-cache, no-store, must-revalidate"
+        elif no_cache == "immutable":
+            assert response.headers["cache-control"] == "public, max-age=31536000, immutable"
+        else:
+            assert "cache-control" not in response.headers
+
 
 async def _response():
     return Response(status_code=200)
@@ -282,6 +306,25 @@ class TestAppFactoryAndLifespan:
         import app.core.websocket_manager as legacy
 
         assert legacy.manager is not None
+
+    def test_frontend_entry_files_are_not_strongly_cached(self, monkeypatch, tmp_path):
+        from fastapi.testclient import TestClient
+
+        (tmp_path / "index.html").write_text("<!doctype html><div id=app></div>", encoding="utf-8")
+        (tmp_path / "sw.js").write_text("self.addEventListener('fetch', () => {})", encoding="utf-8")
+        (tmp_path / "manifest.webmanifest").write_text("{}", encoding="utf-8")
+
+        monkeypatch.setattr(settings, "SERVE_FRONTEND", True)
+        monkeypatch.setattr(settings, "FRONTEND_DIST", str(tmp_path))
+        application = app_package.create_app()
+        test_client = TestClient(application)
+        try:
+            for path in ("/", "/sw.js", "/manifest.webmanifest"):
+                response = test_client.get(path)
+                assert response.status_code == 200
+                assert response.headers["cache-control"] == "no-cache, no-store, must-revalidate"
+        finally:
+            test_client.close()
 
     def test_cleanup_task_disabled(self, monkeypatch):
         monkeypatch.setattr(settings, "AUTO_CLEANUP_ENABLED", False)

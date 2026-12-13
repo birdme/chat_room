@@ -225,3 +225,53 @@
   与 7-Zip SFX 外壳；缺失许可证文件的 npm 包按 MIT 标准条文补齐
 - Windows 安装包、Windows 便携包、Linux 便携包均内置 `LICENSE` 与
   `THIRD-PARTY-NOTICES.md`，安装/便携说明与 README 同步补充许可证指引
+### 2026-12-12 — iPhone 打不开 HTTPS 页面（TLS 套件修复）
+- 现象：iPhone Safari 访问 `https://192.168.1.228:8443` 报“打不开该网页”，
+  同一地址 Android/桌面 Chrome 正常；8088 证书安装页可打开，说明网络与证书分发无问题
+- 根因：uvicorn 0.24 的 `create_ssl_context` 默认 `ssl_ciphers="TLSv1"`，该别名在
+  OpenSSL 3 下会**关掉 TLS 1.2 的 AES-GCM/ChaCha20**，只剩 CBC-SHA；iOS ATS 要求
+  前向保密 + AEAD，握手被系统直接拒绝（服务端日志无任何请求记录）
+- 修复：`--ssl-ciphers "ECDHE+AESGCM:ECDHE+CHACHA20:DHE+AESGCM:!aNULL:!eNULL:!MD5:!DSS"`
+  写入 `tools\start_https.ps1`，并同步到 `docs\pwa_environment_checklist.md`
+- 验证：TLS1.2 `ECDHE-RSA-AES128-GCM-SHA256` / `AES256-GCM` / `CHACHA20-POLY1305`
+  全部握手成功；CA 校验下 `/api/health` 200；注册 201；WSS `/ws/notifications` 连接成功；
+  Chrome headless（iPhone UA、390×844）打开 `/#/login` 无 JS 报错
+- 附带修复：`start_https.ps1` 原为无 BOM 的 UTF-8，PowerShell 5.1 按 GBK 解析导致中文
+  注释破坏换行、`$env:SSL_CIPHERS` 变空；注释已改为纯 ASCII
+- 8443 服务以新参数重启（PID 56660），端口 8000/8088/8443 均在监听
+
+### 2026-12-13 — PWA-07 移动端布局收口
+- `Channels.vue` 在 ≤768px 改用卡片列表，320/375/390/768 四档宽度均无横向滚动
+- `Settings.vue` 窄屏取消表单 400px 限宽并收窄页面内边距，表单按钮全宽
+- `ChatRoom.vue` / `PrivateChat.vue` 头部按钮收进“更多”下拉；点外部、Esc 自动关闭，
+  点“更多”自身不会误关；菜单在 320px 下右缘 308px，不溢出
+- 两处输入框新增 `@click="scrollToBottom"`，焦点/点击都会滚到最新消息；
+  消息区与输入区补 `env(safe-area-inset-bottom)`
+- 验证：Chrome headless 移动视口（320/375/390/768 + 844×390 横屏 + standalone +
+  高度 420 模拟键盘），`scrollWidth == clientWidth`；前端 Vitest 170 项全通过
+  （新增 `mobileViewport` 单测 3 项），ESLint 无告警，`npm run build` 通过；
+  真机 iOS/Android 仍待手动复跑
+
+### 2026-12-13 — PWA-08 网络状态、后台恢复与实时重连
+- 新增统一生命周期 `useRealtimeLifecycle` / `pageLifecycle`：聊天页、私聊页、全局通知
+  共用；回前台按隐藏时长判定长后台，bfcache 恢复同样视为长后台
+- 长后台（>30s）直接重建 WebSocket，短后台立即 `ping` 探活；`offline` 关闭连接并禁用发送，
+  `online` 重建并补拉；`onclose` 重连定时器统一清理，离开页面不再重连
+- 补拉按消息 `id` 合并去重（`merge_messages_by_id`），房间 50 条 / 私聊 100 条，
+  `history_loaded` 同步维护，避免把历史消息当新消息插入
+- 聊天页头部展示“已连接 / 连接中 / 已断开 / 离线”文字状态，通知通道恢复后未读继续递增
+- 验证：Chrome headless 断网→恢复补拉 1 条、重复 0 条，390px 无横向滚动，
+  离开聊天页后 WS 不重建；前端 Vitest 25 个文件 / 189 项全部通过，ESLint 无告警，
+  `npm run build` 通过；iOS 真机锁屏 1 分钟待复跑
+
+### 2026-12-13 — PWA-09 更新提示、缓存版本与发布安全
+- 新增底部更新条 `PwaUpdateBadge.vue`：关闭即“稍后”，不清 `need_refresh`；
+  设置页待更新时提供“发现新版本，去更新”重新展示
+- `registerServiceWorker.js` 采用 prompt 模式，`skipWaiting: false`；重开页面时从
+  `registration.waiting` 恢复提示，每 60 分钟 `registration.update()`；激活前清旧运行时缓存，
+  `controllerchange` 兜底重载
+- 更新前若聊天/私聊输入框有草稿，先 `ElMessageBox.confirm`；取消后保持待更新状态
+- 版本号由 `vite.config.js` 注入 `__APP_VERSION__`，设置页显示“当前版本 v1.0.0”
+- 验证：Chrome 158 headless + CDP 发布新构建 → 出现“有新版本 / 立即更新” → 点击后由新 SW
+  接管；`/sw.js`、manifest、`/` 均 `no-cache`，`/assets/*` immutable；前端 28 个文件 / 200 项
+  全通过，ESLint 无告警，`npm run build` + `npm run check:pwa` 通过；真机更新流程待复跑

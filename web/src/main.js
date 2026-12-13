@@ -6,10 +6,17 @@ import 'element-plus/es/components/message-box/style/css'
 import App from './App.vue'
 import router from './router'
 import './styles/app.css'
+import { installMobileViewport } from './utils/mobileViewport'
+import { registerServiceWorker } from './pwa/registerServiceWorker'
 
 const app = createApp(App)
 
 app.use(createPinia())
 app.use(router)
 
+installMobileViewport()
+
 app.mount('#app')
+
+// 首屏挂载完成后再注册 SW：失败只记录状态，不影响应用使用。
+registerServiceWorker()

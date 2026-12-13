@@ -66,6 +66,7 @@ function findButton(wrapper, text) {
 describe('Channels', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    window.innerWidth = 1024
     channelApi.list.mockResolvedValue(rows)
     channelApi.create.mockResolvedValue({ id: 8 })
     channelApi.delete.mockResolvedValue({})
@@ -80,6 +81,17 @@ describe('Channels', () => {
     expect(wrapper.text()).toContain('general')
     expect(wrapper.text()).toContain('默认频道')
     expect(wrapper.text()).toContain('3')
+    wrapper.unmount()
+  })
+
+  it('renders mobile cards instead of the table under 768px', async () => {
+    window.innerWidth = 375
+    const wrapper = mountChannels()
+    await flushPromises()
+
+    expect(wrapper.find('.channel-cards').exists()).toBe(true)
+    expect(wrapper.find('.el-table-stub').exists()).toBe(false)
+    expect(wrapper.find('.channel-card').text()).toContain('general')
     wrapper.unmount()
   })
 

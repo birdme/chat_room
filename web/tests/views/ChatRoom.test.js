@@ -321,6 +321,99 @@ describe('ChatRoom', () => {
     expect(FakeWebSocket.instances).toHaveLength(count)
   })
 
+  it('reconnects and backfills missed messages when the page becomes visible', async () => {
+    const { wrapper } = await setupRoom()
+    const first = FakeWebSocket.latest
+    first.open()
+    messageApi.list.mockResolvedValueOnce([
+      { id: 3, sender_id: 2, content: 'missed', created_at: '2026-01-01T10:02:00' },
+      { id: 2, sender_id: 1, content: 'second', created_at: '2026-01-01T10:01:00' },
+    ])
+
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+
+    expect(messageApi.list).toHaveBeenLastCalledWith(7, { skip: 0, limit: 50 })
+    expect(wrapper.findAll('.message-item')).toHaveLength(3)
+    expect(wrapper.text()).toContain('missed')
+
+    first.serverClose()
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+
+    expect(FakeWebSocket.instances).toHaveLength(2)
+    expect(wrapper.find('.connection-status').text()).toBe('连接中')
+    wrapper.unmount()
+  })
+
+  it('shows offline state and disables sending while the network is down', async () => {
+    const { wrapper } = await setupRoom()
+    FakeWebSocket.latest.open()
+
+    window.dispatchEvent(new Event('offline'))
+    await flushPromises()
+
+    expect(wrapper.find('.connection-status').text()).toBe('离线')
+    expect(wrapper.findAll('button').some((b) => b.text() === '离线')).toBe(true)
+
+    window.dispatchEvent(new Event('online'))
+    await flushPromises()
+
+    expect(wrapper.find('.connection-status').text()).toBe('连接中')
+    expect(FakeWebSocket.instances.length).toBeGreaterThanOrEqual(2)
+    wrapper.unmount()
+  })
+
+  it('rebuilds stale sockets after a long background stay', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
+    const { wrapper } = await setupRoom()
+    const first = FakeWebSocket.latest
+    first.open()
+
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(61000)
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+
+    expect(FakeWebSocket.instances).toHaveLength(2)
+    expect(first.readyState).toBe(FakeWebSocket.CLOSED)
+    wrapper.unmount()
+  })
+
+  it('probes the socket immediately after a short background stay', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
+    const { wrapper } = await setupRoom()
+    const ws = FakeWebSocket.latest
+    ws.open()
+
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(5000)
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+
+    expect(FakeWebSocket.instances).toHaveLength(1)
+    expect(ws.sent.map((raw) => JSON.parse(raw).type)).toContain('ping')
+    wrapper.unmount()
+  })
+
   it('shows member roles and lets the owner promote an admin', async () => {
     request.get.mockImplementation((url) => {
       if (url === '/rooms/7/members') {
@@ -589,6 +682,39 @@ describe('ChatRoom', () => {
     wrapper.unmount()
   })
 
+  it('previews image attachments and falls back to the file link on load error', async () => {
+    const image_message = {
+      id: 6,
+      sender_id: 2,
+      sender_name: 'Bob',
+      content: 'dot.png',
+      msg_type: 'file',
+      attachments: [
+        {
+          id: 45,
+          original_name: 'dot.png',
+          mime_type: 'image/png',
+          url: '/static/files/1/2026/0101/dot.png',
+        },
+      ],
+      created_at: '2026-01-01T10:00:00',
+    }
+    messageApi.list.mockResolvedValue([image_message])
+    const { wrapper } = await setupRoom()
+
+    const img = wrapper.find('.image-preview')
+    expect(img.exists()).toBe(true)
+    expect(img.attributes('src')).toBe('/static/files/1/2026/0101/dot.png')
+    expect(img.attributes('alt')).toBe('dot.png')
+    expect(img.attributes('loading')).toBe('lazy')
+
+    // 断网且未缓存时浏览器会触发 error，此时退回文件名链接而不是留一张破图。
+    await img.trigger('error')
+    expect(wrapper.find('.image-preview').exists()).toBe(false)
+    expect(wrapper.find('.file-link').text()).toContain('dot.png')
+    wrapper.unmount()
+  })
+
   it('uploads files and reports upload failures', async () => {
     const { wrapper } = await setupRoom()
     const input = wrapper.find('input[type="file"]')
@@ -730,6 +856,38 @@ describe('ChatRoom', () => {
 
     expect(wrapper.text()).toContain('📎 plain.txt')
     expect(wrapper.find('.file-link').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('opens the mobile actions menu and closes it on outside pointerdown', async () => {
+    const { wrapper } = await setupRoom()
+
+    expect(wrapper.find('.chat-more-btn').exists()).toBe(true)
+    expect(wrapper.find('.chat-actions').classes()).not.toContain('mobile-open')
+
+    await wrapper.find('.chat-more-btn').trigger('click')
+    expect(wrapper.find('.chat-actions').classes()).toContain('mobile-open')
+    expect(wrapper.find('.chat-mobile-only').text()).toContain('频道列表')
+
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await flushPromises()
+    expect(wrapper.find('.chat-actions').classes()).not.toContain('mobile-open')
+
+    await wrapper.find('.chat-more-btn').trigger('click')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.find('.chat-actions').classes()).not.toContain('mobile-open')
+    wrapper.unmount()
+  })
+
+  it('routes to the channel list from the mobile menu', async () => {
+    const { wrapper } = await setupRoom()
+
+    await wrapper.find('.chat-more-btn').trigger('click')
+    await wrapper.find('.chat-mobile-only').trigger('click')
+
+    expect(router.push).toHaveBeenCalledWith('/channels')
+    expect(wrapper.find('.chat-actions').classes()).not.toContain('mobile-open')
     wrapper.unmount()
   })
 })

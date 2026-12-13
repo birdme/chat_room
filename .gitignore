@@ -21,3 +21,5 @@ build_offline/
 dist_offline/
 dist_portable/
 portable_test/
+# 本地 PWA HTTPS 验收证书（不要提交私钥）
+tools/.certs/

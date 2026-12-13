@@ -14,7 +14,12 @@ from app.database import init_db, SessionLocal
 from app.crud.login_session import sync_sessions_with_connections
 from app.websocket.manager import manager
 from app.api import auth_router, room_router, message_router, ws_router, private_router, sessions_router
-from app.core.middleware import RequestLogMiddleware, RateLimitMiddleware, GlobalExceptionMiddleware
+from app.core.middleware import (
+    RequestLogMiddleware,
+    RateLimitMiddleware,
+    GlobalExceptionMiddleware,
+    FrontendCacheMiddleware,
+)
 from app.services.cleanup_service import CleanupService
 
 logger = logging.getLogger(__name__)
@@ -139,6 +144,8 @@ def create_app() -> FastAPI:
 
     # 生产环境：同源托管前端构建产物（Vue Router 使用 hash 模式，无需 SPA 回退）
     if settings.SERVE_FRONTEND:
+        # sw.js/manifest/index.html 不允许被强缓存，保证发布后能发现新版本。
+        app.add_middleware(FrontendCacheMiddleware)
         frontend_dir = os.path.abspath(settings.FRONTEND_DIST)
         if os.path.isfile(os.path.join(frontend_dir, "index.html")):
             app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")

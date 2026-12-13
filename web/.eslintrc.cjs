@@ -13,6 +13,10 @@ module.exports = {
     ecmaVersion: 'latest',
     sourceType: 'module',
   },
+  globals: {
+    // Vite define 注入的构建版本号。
+    __APP_VERSION__: 'readonly',
+  },
   rules: {
     'no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
     // 项目页面文件名即路由组件名（Login/ChatRoom 等），强制双词命名

@@ -33,11 +33,20 @@
           <el-input v-model="form.nickname" placeholder="选填，默认使用邮箱@前内容" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="loading" native-type="submit" style="width: 100%">
+          <el-button
+            type="primary"
+            :loading="loading"
+            :disabled="!networkState.online"
+            native-type="submit"
+            style="width: 100%"
+          >
             {{ loading ? '注册中...' : '注 册' }}
           </el-button>
         </el-form-item>
       </el-form>
+      <div v-if="!networkState.online" class="offline-hint">
+        当前处于离线状态，联网后才能注册
+      </div>
       <div class="login-link">
         已有账号？
         <router-link to="/login">返回登录</router-link>
@@ -51,9 +60,11 @@ import { ref, reactive } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/stores/user'
+import { useNetworkStatus } from '@/composables/useNetworkStatus'
 
 const router = useRouter()
 const userStore = useUserStore()
+const networkState = useNetworkStatus()
 
 const formRef = ref(null)
 const loading = ref(false)
@@ -154,8 +165,32 @@ const handleRegister = async () => {
   font-size: 14px;
   color: #909399;
 }
+.offline-hint {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #fdf6ec;
+  color: #b88230;
+  font-size: 13px;
+  text-align: center;
+}
 .login-link a {
   color: #409eff;
   text-decoration: none;
+}
+
+@media (max-width: 768px) {
+  .register-page {
+    padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom);
+    overflow-y: auto;
+  }
+  .register-card {
+    width: min(100%, 420px);
+    padding: 24px;
+  }
+  .register-title {
+    font-size: 22px;
+    margin-bottom: 22px;
+  }
 }
 </style>

@@ -14,6 +14,9 @@ export const realtimeConfig = {
     import.meta.env.VITE_WS_RECONNECT_INTERVAL_MS,
     3000
   ),
+  // 后台停留超过该时长，移动系统大概率已掐断 WebSocket；
+  // 回前台直接重建，不等待半开连接的下一次心跳超时。
+  staleAfterHiddenMs: 30000,
 }
 
 if (realtimeConfig.reconnectIntervalMs >= realtimeConfig.heartbeatIntervalMs) {

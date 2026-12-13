@@ -1,23 +1,50 @@
 <template>
   <div class="private-chat">
-    <div class="chat-header">
+    <div class="chat-header" ref="chat_header_ref">
       <el-button :icon="ArrowLeft" size="small" @click="goBack">返回</el-button>
       <div class="chat-title">
         <div class="user-avatar" :style="{ background: avatarColor(target_user_id, 1) }">
           {{ (target_user?.nickname || target_user?.username || '?')[0] }}
         </div>
         <span>{{ target_user?.nickname || target_user?.username || '未知用户' }}</span>
-        <span class="status-dot online" :class="{ offline: !online }">●</span>
+        <span class="status-dot" :class="connection_status.state" role="status">
+          {{ connection_status.label }}
+        </span>
       </div>
-      <div class="chat-actions">
-        <el-button
-          type="primary"
-          size="small"
-          :icon="Download"
-          circle
-          @click="exportMessages"
-          title="导出聊天记录"
-        />
+      <div class="chat-header-tools">
+        <div class="chat-actions" :class="{ 'mobile-open': mobile_actions_open }">
+          <el-button
+            type="primary"
+            size="small"
+            :icon="Download"
+            circle
+            class="chat-desktop-action"
+            @click="mobile_actions_open = false; exportMessages()"
+            title="导出聊天记录"
+          />
+          <el-button
+            class="chat-mobile-only"
+            size="small"
+            @click="mobile_actions_open = false; exportMessages()"
+          >
+            导出聊天记录
+          </el-button>
+          <el-button
+            class="chat-mobile-only"
+            size="small"
+            @click="mobile_actions_open = false; router.push('/channels')"
+          >
+            频道列表
+          </el-button>
+        </div>
+        <button
+          class="chat-more-btn"
+          type="button"
+          :aria-expanded="mobile_actions_open"
+          @click="mobile_actions_open = !mobile_actions_open"
+        >
+          更多
+        </button>
       </div>
     </div>
 
@@ -28,8 +55,16 @@
           <span class="msg-time">{{ formatTime(msg.created_at) }}</span>
         </div>
         <div v-if="msg.msg_type === 'file'" class="msg-content file-msg">
+          <img
+            v-if="isImageAttachment(msg)"
+            class="image-preview"
+            :src="msg.attachments[0].url"
+            :alt="msg.attachments[0].original_name || '图片'"
+            loading="lazy"
+            @error="markImageBroken(msg)"
+          />
           <span
-            v-if="msg.attachments && msg.attachments.length"
+            v-else-if="msg.attachments && msg.attachments.length"
             class="file-link"
             @click.prevent="downloadFile(msg)"
           >
@@ -56,16 +91,23 @@
         placeholder="输入消息..."
         resize="none"
         @keydown.enter.ctrl="sendMessage"
+        @focus="scrollToBottom"
+        @click="scrollToBottom"
       />
-      <el-button type="primary" :disabled="!inputText.trim()" @click="sendMessage" style="margin-left: 12px">
-        发送
+      <el-button
+        type="primary"
+        :disabled="!inputText.trim() || !networkState.online"
+        @click="sendMessage"
+        style="margin-left: 12px"
+      >
+        {{ networkState.online ? '发送' : '离线' }}
       </el-button>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, nextTick, watch } from "vue"
+import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue"
 import { useRoute, useRouter } from "vue-router"
 import { ElMessage } from "element-plus"
 import { ArrowLeft, Download, Paperclip } from "@element-plus/icons-vue"
@@ -74,23 +116,59 @@ import request from "@/api/request"
 import { messageApi } from "@/api/message"
 import { useUnreadStore } from "@/stores/unread"
 import { realtimeConfig } from "@/utils/realtimeConfig"
+import { useNetworkStatus } from "@/composables/useNetworkStatus"
+import { useRealtimeLifecycle } from "@/composables/useRealtimeLifecycle"
+import { merge_messages_by_id } from "@/utils/messageMerge"
+import { describe_connection } from "@/utils/realtimeStatus"
+import { setChatDraft, clearChatDraft } from "@/utils/chatDraft"
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const unreadStore = useUnreadStore()
+const networkState = useNetworkStatus()
 
 const target_user_id = ref(Number(route.params.userId))
 const target_user = ref(null)
 const private_chat_id = ref(null)
 const messages = ref([])
 const inputText = ref("")
+const draft_source = ref(`private:${route.params.userId}`)
+watch(inputText, (value) => {
+  setChatDraft(value, draft_source.value)
+})
+onUnmounted(() => {
+  clearChatDraft(draft_source.value)
+})
 const messagesRef = ref(null)
-const online = ref(true)
+const connection_phase = ref("connecting")
+const connection_status = computed(() =>
+  describe_connection(networkState.online, connection_phase.value)
+)
 const file_input_ref = ref(null)
+const mobile_actions_open = ref(false)
+const chat_header_ref = ref(null)
+// 图片附件加载失败（如断网且未缓存）时退回文件名链接，避免出现破图。
+const broken_image_ids = ref(new Set())
+
+const isImageAttachment = (msg) => {
+  const att = msg.attachments?.[0]
+  if (!att?.url) return false
+  if (!att.mime_type?.startsWith("image/")) return false
+  return !broken_image_ids.value.has(msg.id)
+}
+
+const markImageBroken = (msg) => {
+  const next = new Set(broken_image_ids.value)
+  next.add(msg.id)
+  broken_image_ids.value = next
+}
 
 let ws = null
 let heartbeatTimer = null
+let reconnectTimer = null
+let last_pong_at = 0
+let needs_sync = false
 let wsConnId = 0
 let isUnmounted = false
 
@@ -118,6 +196,12 @@ const scrollToBottom = async () => {
 
 const initChat = async () => {
   unreadStore.clear("private_" + target_user_id.value)
+  if (!networkState.online) {
+    connection_phase.value = "offline"
+    return
+  }
+  connection_phase.value = "connecting"
+  needs_sync = false
   try {
     const res = await request.get(`/private/${target_user_id.value}`)
     private_chat_id.value = res.private_chat_id
@@ -130,13 +214,17 @@ const initChat = async () => {
     // 加载历史消息
     const msgs = await messageApi.listPrivate(private_chat_id.value, { skip: 0, limit: 100 })
     const me = userStore.current_user
-    messages.value = (msgs || []).slice().reverse().map((m) => ({
-      ...m,
-      is_self: me && (m.sender_id === me.id),
-    }))
+    messages.value = (msgs || [])
+      .slice()
+      .reverse()
+      .map((m) => ({
+        ...m,
+        is_self: me && (m.sender_id === me.id),
+      }))
     await scrollToBottom()
     await connectWebSocket(private_chat_id.value)
   } catch (err) {
+    connection_phase.value = networkState.online ? "disconnected" : "offline"
     ElMessage.error(err.message || '初始化私聊失败')
   }
 }
@@ -150,9 +238,13 @@ const getWebSocketUrl = (chatId) => {
 const startHeartbeat = () => {
   stopHeartbeat()
   heartbeatTimer = setInterval(() => {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "ping", conn_id: wsConnId }))
+    if (!ws || ws.readyState !== WebSocket.OPEN) return
+    if (Date.now() - last_pong_at > realtimeConfig.heartbeatIntervalMs * 2) {
+      needs_sync = true
+      connectWebSocket(private_chat_id.value)
+      return
     }
+    ws.send(JSON.stringify({ type: "ping", conn_id: wsConnId }))
   }, realtimeConfig.heartbeatIntervalMs)
 }
 
@@ -165,16 +257,29 @@ const stopHeartbeat = () => {
 
 const connectWebSocket = (chatId) => {
   disconnectWebSocket()
+  if (!networkState.online || isUnmounted) {
+    connection_phase.value = networkState.online ? "disconnected" : "offline"
+    return
+  }
+  connection_phase.value = "connecting"
   const url = getWebSocketUrl(chatId)
-  ws = new WebSocket(url)
+  const socket = new WebSocket(url)
+  ws = socket
   wsConnId = Date.now()
 
-  ws.onopen = () => {
-    online.value = true
+  socket.onopen = () => {
+    if (ws !== socket) return
+    connection_phase.value = "connected"
+    last_pong_at = Date.now()
     startHeartbeat()
+    if (needs_sync) {
+      needs_sync = false
+      syncRecentMessages()
+    }
   }
 
-  ws.onmessage = (event) => {
+  socket.onmessage = (event) => {
+    if (ws !== socket) return
     try {
       const data = JSON.parse(event.data)
       handleWsMessage(data)
@@ -183,22 +288,38 @@ const connectWebSocket = (chatId) => {
     }
   }
 
-  ws.onclose = () => {
-    online.value = false
+  socket.onclose = () => {
+    if (ws !== socket) return
+    connection_phase.value = "disconnected"
+    ws = null
     stopHeartbeat()
     // 组件卸载后不再重连
     const current = private_chat_id.value
-    if (current && !isUnmounted) {
-      setTimeout(() => connectWebSocket(current), realtimeConfig.reconnectIntervalMs)
+    if (current && !isUnmounted && networkState.online) {
+      clearReconnectTimer()
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null
+        needs_sync = true
+        connectWebSocket(current)
+      }, realtimeConfig.reconnectIntervalMs)
     }
   }
 
-  ws.onerror = () => {
-    online.value = false
+  socket.onerror = () => {
+    if (ws !== socket) return
+    connection_phase.value = "disconnected"
+  }
+}
+
+const clearReconnectTimer = () => {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
   }
 }
 
 const disconnectWebSocket = () => {
+  clearReconnectTimer()
   stopHeartbeat()
   if (ws) {
     ws.onclose = null
@@ -211,7 +332,6 @@ const handleWsMessage = (data) => {
   switch (data.type) {
     case "connected":
       wsConnId = data.conn_id ?? wsConnId
-      online.value = true
       break
     case "new_message": {
       const msg = data.message
@@ -230,6 +350,7 @@ const handleWsMessage = (data) => {
       break
     }
     case "pong":
+      last_pong_at = Date.now()
       break
 
     case "error":
@@ -243,6 +364,10 @@ const handleWsMessage = (data) => {
 const sendMessage = () => {
   const text = inputText.value.trim()
   if (!text) return
+  if (!networkState.online) {
+    ElMessage.warning("网络已断开，消息未发送")
+    return
+  }
 
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(JSON.stringify({
@@ -253,6 +378,28 @@ const sendMessage = () => {
     inputText.value = ""
   } else {
     ElMessage.warning("连接未建立，请稍后重试")
+  }
+}
+
+// 重连后补拉最新一页，按 id 去重；历史分页仍走 skip=0 的首屏加载。
+const syncRecentMessages = async () => {
+  const chatId = private_chat_id.value
+  if (!chatId || !networkState.online || isUnmounted) return
+  try {
+    const res = await messageApi.listPrivate(chatId, { skip: 0, limit: 100 })
+    if (chatId !== private_chat_id.value) return
+    const me = userStore.current_user
+    const incoming = (res || [])
+      .slice()
+      .reverse()
+      .map((m) => ({ ...m, is_self: me && (m.sender_id === me.id) }))
+    const merged = merge_messages_by_id(messages.value, incoming)
+    if (merged.added) {
+      messages.value = merged.messages
+      await scrollToBottom()
+    }
+  } catch {
+    // 留待下一次恢复或重连重试。
   }
 }
 
@@ -312,22 +459,92 @@ const goBack = () => {
   router.push("/")
 }
 
+const closeMobileActions = (event) => {
+  if (!mobile_actions_open.value) return
+  const header = chat_header_ref.value
+  if (header && !header.contains(event.target)) {
+    mobile_actions_open.value = false
+  }
+}
+
+const closeMobileActionsOnEscape = (event) => {
+  if (event.key === "Escape") {
+    mobile_actions_open.value = false
+  }
+}
+
 onMounted(() => {
   initChat()
+  document.addEventListener("pointerdown", closeMobileActions)
+  document.addEventListener("keydown", closeMobileActionsOnEscape)
 })
 
 onUnmounted(() => {
   isUnmounted = true
   disconnectWebSocket()
+  document.removeEventListener("pointerdown", closeMobileActions)
+  document.removeEventListener("keydown", closeMobileActionsOnEscape)
+})
+
+// 切后台/锁屏回来：连接可能已被系统冻结，主动探测而不是等心跳。
+useRealtimeLifecycle({
+  on_resume: ({ stale }) => {
+    if (isUnmounted || !networkState.online) return
+    if (!private_chat_id.value) {
+      initChat()
+      return
+    }
+    // 长时间后台后旧连接可能仍是 OPEN 但实际已死，直接重建。
+    if (stale) {
+      needs_sync = true
+      connectWebSocket(private_chat_id.value)
+      return
+    }
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      needs_sync = true
+      connectWebSocket(private_chat_id.value)
+    } else {
+      // 连接看似正常也补拉，后台期间可能丢过推送。
+      ws.send(JSON.stringify({ type: "ping", conn_id: wsConnId }))
+      needs_sync = false
+      syncRecentMessages()
+    }
+  },
+  on_online: () => {
+    if (isUnmounted) return
+    last_pong_at = Date.now()
+    needs_sync = true
+    // 断线期间 private_chat_id 可能还没拿到，恢复后重新走一次初始化补数据。
+    if (private_chat_id.value) {
+      connectWebSocket(private_chat_id.value)
+    } else {
+      initChat()
+    }
+  },
+  on_offline: () => {
+    needs_sync = true
+    connection_phase.value = "offline"
+    if (ws) {
+      ws.onclose = null
+      ws.close()
+      ws = null
+    }
+    stopHeartbeat()
+    clearReconnectTimer()
+  },
 })
 
 watch(
   () => route.params.userId,
   (newId) => {
     if (newId) {
+      mobile_actions_open.value = false
       disconnectWebSocket()
       messages.value = []
       target_user_id.value = Number(newId)
+      clearChatDraft(draft_source.value)
+      draft_source.value = `private:${newId}`
+      inputText.value = ""
       initChat()
     }
   }
@@ -360,6 +577,15 @@ watch(
   gap: 8px;
   margin-left: auto;
 }
+.chat-header-tools {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+.chat-more-btn,
+.chat-mobile-only {
+  display: none;
+}
 .chat-title .user-avatar {
   width: 32px;
   height: 32px;
@@ -373,13 +599,26 @@ watch(
   flex-shrink: 0;
 }
 .status-dot {
-  font-size: 14px;
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: #f4f4f5;
+  color: #909399;
+  font-size: 12px;
+  line-height: 18px;
 }
 .status-dot.online {
-  color: #67c23a;
+  background: #f0f9eb;
+  color: #529b2e;
 }
+.status-dot.connecting {
+  background: #fdf6ec;
+  color: #b88230;
+}
+.status-dot.disconnected,
 .status-dot.offline {
-  color: #c0c4cc;
+  background: #f4f4f5;
+  color: #909399;
 }
 .messages {
   flex: 1;
@@ -434,14 +673,100 @@ watch(
 .file-link:hover {
   text-decoration: underline;
 }
+.image-preview {
+  display: block;
+  max-width: 240px;
+  max-height: 240px;
+  border-radius: 6px;
+  background: #f5f7fa;
+}
 .chat-input {
   display: flex;
   align-items: center;
   padding: 12px 16px;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid #e4e7ed;
   background: #fff;
 }
 .chat-input .el-textarea {
   flex: 1;
+}
+
+@media (max-width: 768px) {
+  .chat-header {
+    position: relative;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  /* 头部按钮在窄屏收进“更多”，标题占据剩余宽度并省略超长昵称 */
+  .chat-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .chat-title > span:not(.status-dot) {
+    flex: 1;
+    min-width: 0;
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .chat-header-tools {
+    position: relative;
+    flex: none;
+  }
+  .chat-actions {
+    display: none;
+  }
+  .chat-more-btn {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0 10px;
+    border: 1px solid #dcdfe6;
+    border-radius: 6px;
+    background: #fff;
+    color: #606266;
+    font-size: 13px;
+  }
+  .chat-actions.mobile-open {
+    display: flex;
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 30;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    min-width: 132px;
+    padding: 8px;
+    border: 1px solid #e4e7ed;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  }
+  .chat-actions.mobile-open > .el-button {
+    display: inline-flex;
+    justify-content: center;
+    width: 100%;
+    margin-left: 0;
+  }
+  .chat-actions.mobile-open > .chat-desktop-action {
+    display: none;
+  }
+  .messages {
+    padding: 12px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  .image-preview {
+    max-width: min(240px, 62vw);
+    max-height: 240px;
+  }
+  .chat-input {
+    gap: 6px;
+    padding: 8px 10px;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  }
 }
 </style>

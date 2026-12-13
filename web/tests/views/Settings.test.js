@@ -47,6 +47,7 @@ vi.mock('element-plus', async () => {
 
 import Settings from '@/views/Settings.vue'
 import { useUserStore } from '@/stores/user'
+import { pwaState } from '@/pwa/pwaState'
 
 function mountSettings(current_user = null) {
   const pinia = createPinia()
@@ -64,6 +65,8 @@ function findButton(wrapper, text) {
 describe('Settings', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    pwaState.need_refresh = false
+    pwaState.update_postponed = false
     userApi.changePassword.mockResolvedValue({})
     authApi.logout.mockResolvedValue({})
     ElMessageBox.confirm.mockResolvedValue()
@@ -180,5 +183,29 @@ describe('Settings', () => {
       if (!err) throw new Error('expected mismatch error')
     })).not.toThrow()
     wrapper.unmount()
+  })
+
+  it('shows the build version on the install card', async () => {
+    const { wrapper } = mountSettings({ id: 1, username: 'alice@example.com' })
+    await flushPromises()
+
+    expect(wrapper.text()).toMatch(/当前版本 v\d+\.\d+\.\d+/)
+    wrapper.unmount()
+  })
+
+  it('reopens the update badge from settings when a refresh is pending', async () => {
+    pwaState.need_refresh = true
+    pwaState.update_postponed = true
+    const { wrapper } = mountSettings({ id: 1, username: 'alice@example.com' })
+    await flushPromises()
+
+    const link = findButton(wrapper, '发现新版本，去更新')
+    expect(link).toBeTruthy()
+    await link.trigger('click')
+
+    expect(pwaState.update_postponed).toBe(false)
+    expect(pwaState.need_refresh).toBe(true)
+    wrapper.unmount()
+    pwaState.need_refresh = false
   })
 })

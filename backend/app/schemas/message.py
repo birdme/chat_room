@@ -10,6 +10,8 @@ class AttachmentResponse(BaseModel):
     original_name: str
     file_size: int
     mime_type: str
+    # /static/ 下的相对访问路径，供前端直接预览图片；不含鉴权信息。
+    url: str = ""
     created_at: str
 
     model_config = {"from_attributes": True}
@@ -20,6 +22,9 @@ class AttachmentResponse(BaseModel):
         for key in ("id", "message_id", "filename", "original_name",
                     "file_size", "mime_type", "created_at"):
             data[key] = getattr(obj, key, None)
+        file_path = getattr(obj, "file_path", None)
+        if file_path:
+            data["url"] = "/static/" + str(file_path).replace("\\", "/").lstrip("/")
         if isinstance(data.get("created_at"), datetime):
             data["created_at"] = data["created_at"].isoformat()
         return super().model_validate(data)

@@ -207,18 +207,21 @@ describe('PrivateChat', () => {
     wrapper.unmount()
   })
 
-  it('tracks the online status across open and close events', async () => {
+  it('tracks the connection status across open and close events', async () => {
     const { wrapper } = await setupChat()
     const ws = FakeWebSocket.latest
 
+    expect(wrapper.find('.status-dot').classes()).toContain('connecting')
     ws.open()
     ws.receive({ type: 'connected', conn_id: 1 })
     await flushPromises()
-    expect(wrapper.find('.status-dot').classes()).not.toContain('offline')
+    expect(wrapper.find('.status-dot').classes()).toContain('online')
+    expect(wrapper.find('.status-dot').text()).toBe('已连接')
 
     ws.serverClose()
     await flushPromises()
-    expect(wrapper.find('.status-dot').classes()).toContain('offline')
+    expect(wrapper.find('.status-dot').classes()).toContain('disconnected')
+    expect(wrapper.find('.status-dot').text()).toBe('已断开')
     wrapper.unmount()
   })
 
@@ -260,14 +263,74 @@ describe('PrivateChat', () => {
     wrapper.unmount()
   })
 
-  it('marks itself offline on websocket errors', async () => {
+  it('backfills missed private messages after returning to the foreground', async () => {
+    const { wrapper } = await setupChat()
+    FakeWebSocket.latest.open()
+    messageApi.listPrivate.mockResolvedValueOnce([
+      { id: 4, sender_id: 5, content: 'missed', created_at: '2026-01-01T10:02:00' },
+      { id: 2, sender_id: 1, content: 'my message', created_at: '2026-01-01T10:01:00' },
+    ])
+
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+
+    expect(messageApi.listPrivate).toHaveBeenLastCalledWith(42, {
+      skip: 0,
+      limit: 100,
+    })
+    expect(wrapper.findAll('.message-item')).toHaveLength(3)
+    expect(wrapper.text()).toContain('missed')
+    wrapper.unmount()
+  })
+
+  it('shows offline state in the header when the network drops', async () => {
+    const { wrapper } = await setupChat()
+    FakeWebSocket.latest.open()
+
+    window.dispatchEvent(new Event('offline'))
+    await flushPromises()
+
+    expect(wrapper.find('.status-dot').classes()).toContain('offline')
+    expect(wrapper.find('.status-dot').text()).toBe('离线')
+
+    window.dispatchEvent(new Event('online'))
+    await flushPromises()
+    wrapper.unmount()
+  })
+
+  it('rebuilds stale sockets after a long background stay', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
+    const { wrapper } = await setupChat()
+    const first = FakeWebSocket.latest
+    first.open()
+
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'hidden',
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(61000)
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      value: 'visible',
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+
+    expect(FakeWebSocket.instances).toHaveLength(2)
+    expect(first.readyState).toBe(FakeWebSocket.CLOSED)
+    wrapper.unmount()
+  })
+
+  it('marks itself disconnected on websocket errors', async () => {
     const { wrapper } = await setupChat()
     const ws = FakeWebSocket.latest
     ws.open()
     ws.fail()
     await flushPromises()
 
-    expect(wrapper.find('.status-dot').classes()).toContain('offline')
+    expect(wrapper.find('.status-dot').classes()).toContain('disconnected')
     wrapper.unmount()
   })
 
@@ -335,6 +398,38 @@ describe('PrivateChat', () => {
     await wrapper.find('.file-link').trigger('click')
     await flushPromises()
     expect(ElMessage.error).toHaveBeenCalledWith('文件不存在')
+    wrapper.unmount()
+  })
+
+  it('previews image attachments and falls back to the file link on load error', async () => {
+    const image_message = {
+      id: 7,
+      sender_id: 5,
+      sender_name: 'Bob',
+      content: 'photo.jpg',
+      msg_type: 'file',
+      attachments: [
+        {
+          id: 56,
+          original_name: 'photo.jpg',
+          mime_type: 'image/jpeg',
+          url: '/static/files/private_3/2026/0101/photo.jpg',
+        },
+      ],
+      created_at: '2026-01-01T10:00:00',
+    }
+    messageApi.listPrivate.mockResolvedValue([image_message])
+    const { wrapper } = await setupChat()
+
+    const img = wrapper.find('.image-preview')
+    expect(img.exists()).toBe(true)
+    expect(img.attributes('src')).toBe(
+      '/static/files/private_3/2026/0101/photo.jpg'
+    )
+
+    await img.trigger('error')
+    expect(wrapper.find('.image-preview').exists()).toBe(false)
+    expect(wrapper.find('.file-link').text()).toContain('photo.jpg')
     wrapper.unmount()
   })
 
@@ -444,6 +539,41 @@ describe('PrivateChat', () => {
     await flushPromises()
 
     expect(ElMessage.error).toHaveBeenCalledWith('用户已离线')
+    wrapper.unmount()
+  })
+
+  it('opens the mobile actions menu and closes it on outside pointerdown or Escape', async () => {
+    const { wrapper } = await setupChat()
+
+    expect(wrapper.find('.chat-more-btn').exists()).toBe(true)
+    await wrapper.find('.chat-more-btn').trigger('click')
+    expect(wrapper.find('.chat-actions').classes()).toContain('mobile-open')
+    expect(wrapper.find('.chat-mobile-only').text()).toContain('导出聊天记录')
+
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    await flushPromises()
+    expect(wrapper.find('.chat-actions').classes()).not.toContain('mobile-open')
+
+    await wrapper.find('.chat-more-btn').trigger('click')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.find('.chat-actions').classes()).not.toContain('mobile-open')
+    wrapper.unmount()
+  })
+
+  it('exports and navigates to channels from the mobile menu', async () => {
+    const { wrapper } = await setupChat()
+    const mobile_buttons = () => wrapper.findAll('.chat-mobile-only')
+
+    await wrapper.find('.chat-more-btn').trigger('click')
+    await mobile_buttons()[0].trigger('click')
+    expect(request.get).toHaveBeenCalledWith('/private/5/export', { responseType: 'blob' })
+    expect(wrapper.find('.chat-actions').classes()).not.toContain('mobile-open')
+
+    await wrapper.find('.chat-more-btn').trigger('click')
+    await mobile_buttons()[1].trigger('click')
+    expect(router.push).toHaveBeenCalledWith('/channels')
+    expect(wrapper.find('.chat-actions').classes()).not.toContain('mobile-open')
     wrapper.unmount()
   })
 })

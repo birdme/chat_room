@@ -1,5 +1,5 @@
 <template>
-  <el-container class="app-layout">
+  <el-container class="app-layout" :data-standalone="is_standalone ? 'true' : 'false'">
     <div v-if="!sidebarHidden && isMobile" class="sidebar-backdrop show" @click="toggleSidebar"></div>
     <el-aside :width="'240px'" class="app-sidebar" :class="{ hidden: sidebarHidden }">
       <el-button
@@ -163,7 +163,7 @@
             :key="room.id"
             class="room-item"
             :class="{ active: route.path === `/chat/${room.id}` }"
-            @click="router.push(`/chat/${room.id}`)"
+            @click="enterRoom(room)"
           >
             <el-badge :value="unreadStore.get_unread('room_' + room.id)" :hidden="!unreadStore.get_unread('room_' + room.id)">
               <span class="room-icon">💬</span>
@@ -189,7 +189,12 @@
     </el-aside>
 
     <el-container class="app-main">
-      <button v-if="sidebarHidden" class="sidebar-open-btn" @click="toggleSidebar" title="显示菜单">
+      <button
+        v-if="sidebarHidden && !(isMobile && is_chat_route)"
+        class="sidebar-open-btn"
+        @click="toggleSidebar"
+        title="显示菜单"
+      >
         ☰
       </button>
       <router-view />
@@ -242,12 +247,18 @@ import { channelApi } from '@/api/channel'
 import request from '@/api/request'
 import { useUnreadStore } from '@/stores/unread'
 import { useGlobalNotifications } from '@/composables/useGlobalNotifications'
+import { useNetworkStatus } from '@/composables/useNetworkStatus'
+import { useInstallPrompt } from '@/composables/useInstallPrompt'
 
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const unreadStore = useUnreadStore()
+const networkState = useNetworkStatus()
+// PWA-07 可据此决定是否显示仅调试用的“返回浏览器”提示；
+// 常规 standalone 渲染不额外占用可见空间。
+const { is_standalone } = useInstallPrompt()
 
 useGlobalNotifications()
 
@@ -267,6 +278,9 @@ const activePanel = ref('users')
 const user_display_mode = ref(localStorage.getItem('user_display_mode') || 'nickname')
 const sidebarHidden = ref(window.innerWidth <= 768)
 const isMobile = ref(window.innerWidth <= 768)
+const is_chat_route = computed(
+  () => route.path.startsWith('/chat/') || route.path.startsWith('/private/')
+)
 const online_users = ref([])
 const user_terminals = ref({})
 const expanded_user_ids = ref(new Set())
@@ -341,6 +355,12 @@ const fetchOnlineUsers = async () => {
 
 const enterUserChat = (user) => {
   router.push(`/private/${user.user_id}`)
+  closeSidebarOnMobile()
+}
+
+const enterRoom = (room) => {
+  router.push(`/chat/${room.id}`)
+  closeSidebarOnMobile()
 }
 
 const toggleUserTerminals = async (user) => {
@@ -417,6 +437,7 @@ const handleLogout = async () => {
       type: 'warning'
     })
     await userStore.logout()
+    unreadStore.reset()
     ElMessage.success('已退出')
     router.push('/login')
   } catch {
@@ -426,6 +447,10 @@ const handleLogout = async () => {
 
 const toggleSidebar = () => {
   sidebarHidden.value = !sidebarHidden.value
+}
+
+const closeSidebarOnMobile = () => {
+  if (isMobile.value) sidebarHidden.value = true
 }
 
 let timer = null
@@ -445,8 +470,7 @@ onMounted(() => {
   }
 })
 
-// 监听窗口尺寸变化检测移动端
-window.addEventListener('resize', () => {
+const handleResize = () => {
   const mobile = window.innerWidth <= 768
   isMobile.value = mobile
   if (mobile) {
@@ -454,10 +478,25 @@ window.addEventListener('resize', () => {
   } else {
     sidebarHidden.value = false
   }
-})
+}
+
+// 恢复网络后自动刷新侧边栏数据，不要求用户手动刷新页面。
+watch(
+  () => networkState.online,
+  (online) => {
+    if (!online) return
+    fetchChannels()
+    fetchOnlineUsers()
+    fetchRoomInvites()
+  }
+)
+
+// 监听窗口尺寸变化检测移动端
+window.addEventListener('resize', handleResize)
 
 onUnmounted(() => {
   if (timer) clearInterval(timer)
+  window.removeEventListener('resize', handleResize)
 })
 
 // 监听路由变化，自动切换 Tab
@@ -469,6 +508,7 @@ watch(
     } else if (path.startsWith('/private/')) {
       activePanel.value = 'users'
     }
+    closeSidebarOnMobile()
   }
 )
 </script>
@@ -476,6 +516,7 @@ watch(
 <style scoped>
 .app-layout {
   height: 100vh;
+  height: var(--app-height, 100dvh);
 }
 .app-sidebar {
   background-color: #f5f5f5;
@@ -492,6 +533,7 @@ watch(
   left: 0;
   top: 0;
   height: 100vh;
+  height: var(--app-height, 100dvh);
   z-index: 1000;
   box-shadow: 2px 0 8px rgba(0,0,0,0.2);
 }
@@ -545,9 +587,13 @@ watch(
     position: fixed;
     left: 0;
     top: 0;
+    width: min(82vw, 320px) !important;
     height: 100vh;
+    height: var(--app-height, 100dvh);
     z-index: 1000;
     transform: translateX(0);
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
   }
   .app-sidebar.hidden {
     transform: translateX(-100%);
@@ -563,6 +609,20 @@ watch(
   }
   .app-layout .app-main {
     flex: 1;
+  }
+  .app-sidebar .sidebar-header {
+    height: 64px;
+  }
+  .sidebar-tab {
+    min-height: 44px;
+  }
+  .user-item,
+  .room-item {
+    min-height: 52px;
+  }
+  .header-btn.el-button {
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 .sidebar-header {

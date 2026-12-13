@@ -25,9 +25,15 @@ export const useUnreadStore = defineStore('unread', () => {
     }
   }
 
+  // 退出登录/切换账号：清空内存计数，避免下一个账号看到上一个账号的未读数。
+  function reset() {
+    unread.value = {}
+    localStorage.removeItem('unread')
+  }
+
   function persist() {
     localStorage.setItem('unread', JSON.stringify(unread.value))
   }
 
-  return { unread, total_unread, get_unread, increment, clear }
+  return { unread, total_unread, get_unread, increment, clear, reset }
 })

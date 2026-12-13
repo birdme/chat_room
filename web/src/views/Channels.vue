@@ -5,7 +5,23 @@
       <el-button type="primary" :icon="Plus" @click="showCreate = true">创建频道</el-button>
     </div>
 
-    <el-table :data="channels" style="width: 100%" v-loading="loading" stripe>
+    <!-- 移动端用卡片列表，避免 el-table 在 320px 横向溢出 -->
+    <div v-if="is_mobile" class="channel-cards" v-loading="loading">
+      <div v-for="channel in channels" :key="channel.id" class="channel-card">
+        <div class="channel-card-head">
+          <span class="channel-card-name">{{ channel.name }}</span>
+          <span class="channel-card-count">{{ channel.member_count ?? 0 }} 人</span>
+        </div>
+        <p class="channel-card-desc">{{ channel.description || '暂无描述' }}</p>
+        <div class="channel-card-actions">
+          <el-button size="small" type="primary" @click="enterChannel(channel)">进入</el-button>
+          <el-button size="small" type="danger" @click="handleDelete(channel)">删除</el-button>
+        </div>
+      </div>
+      <div v-if="!channels.length && !loading" class="channel-empty">暂无频道</div>
+    </div>
+
+    <el-table v-else :data="channels" style="width: 100%" v-loading="loading" stripe>
       <el-table-column prop="id" label="ID" width="80" />
       <el-table-column prop="name" label="频道名称" min-width="150" />
       <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip />
@@ -46,8 +62,10 @@ import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { channelApi } from '@/api/channel'
+import { useIsMobile } from '@/composables/useIsMobile'
 
 const router = useRouter()
+const is_mobile = useIsMobile()
 
 const channels = ref([])
 const loading = ref(false)
@@ -124,6 +142,69 @@ onMounted(fetchChannels)
 .page-header h2 {
   font-size: 22px;
   color: #303133;
+}
+
+.channel-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 80px;
+}
+.channel-card {
+  padding: 14px;
+  border: 1px solid #e4e7ed;
+  border-radius: 10px;
+  background: #fff;
+}
+.channel-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.channel-card-name {
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #303133;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.channel-card-count {
+  flex: none;
+  font-size: 12px;
+  color: #909399;
+}
+.channel-card-desc {
+  margin: 8px 0 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #606266;
+  word-break: break-word;
+}
+.channel-card-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.channel-empty {
+  padding: 32px 0;
+  text-align: center;
+  font-size: 14px;
+  color: #909399;
+}
+
+@media (max-width: 768px) {
+  .channels-page {
+    padding: 16px 12px;
+    overflow-y: auto;
+  }
+  .page-header {
+    margin-bottom: 16px;
+  }
+  .page-header h2 {
+    font-size: 20px;
+  }
 }
 </style>
 

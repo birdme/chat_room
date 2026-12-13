@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authApi } from '@/api/auth'
+import { clear_user_runtime_caches } from '@/composables/useRuntimeCache'
 
 export const useUserStore = defineStore('user', () => {
   const token = ref(localStorage.getItem('token') || '')
@@ -39,6 +40,8 @@ export const useUserStore = defineStore('user', () => {
     current_user.value = null
     localStorage.removeItem('token')
     localStorage.removeItem('currentUser')
+    // 消息相关的运行时缓存随账号一起清掉，公共预缓存保留。
+    await clear_user_runtime_caches()
   }
 
   return { token, current_user, is_logged_in, login, register, logout }

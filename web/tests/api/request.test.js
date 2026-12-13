@@ -64,10 +64,21 @@ describe('api request client', () => {
     await expect(handlers.response_error(error)).rejects.toThrow('聊天室已满')
   })
 
-  it('falls back to the axios message for network errors', async () => {
+  it('falls back to a friendly message for network errors', async () => {
     await expect(
       handlers.response_error(new Error('Network Error'))
-    ).rejects.toThrow('Network Error')
+    ).rejects.toThrow('无法连接服务器，请稍后重试')
+  })
+
+  it('rejects immediately without a request when the browser is offline', async () => {
+    const on_line = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+
+    await expect(handlers.request({ headers: {} })).rejects.toThrow('网络已断开')
+    await expect(
+      handlers.response_error(new Error('Network Error'))
+    ).rejects.toThrow('网络已断开')
+
+    on_line.mockRestore()
   })
 
   it('clears the session and redirects to login on 401', async () => {

@@ -58,4 +58,16 @@ describe('unread store', () => {
     expect(store.get_unread('room_404')).toBe(0)
     expect(localStorage.getItem('unread')).toBeNull()
   })
+
+  it('reset clears memory counters and localStorage on logout', () => {
+    const store = useUnreadStore()
+    store.increment('room_1', 3)
+    store.increment('private_2', 1)
+
+    store.reset()
+
+    expect(store.unread).toEqual({})
+    expect(store.total_unread).toBe(0)
+    expect(localStorage.getItem('unread')).toBeNull()
+  })
 })

@@ -1,44 +1,64 @@
 <template>
   <div class="chat-room">
-    <div class="chat-header">
+    <div class="chat-header" ref="chat_header_ref">
       <el-button :icon="ArrowLeft" size="small" @click="goBack">返回</el-button>
       <h3>{{ channel_name }}</h3>
+      <span class="connection-status" :class="connection_status.state" role="status">
+        {{ connection_status.label }}
+      </span>
       <el-tag type="info" size="small" effect="plain">
         {{ members.length }} 成员 / {{ online_count ?? 0 }} 在线
       </el-tag>
-      <div class="chat-actions">
-        <el-button
-          type="primary"
-          size="small"
-          :icon="User"
-          circle
-          @click="openMembersDialog"
-          title="成员列表"
-        />
-        <el-button
-          v-if="is_room_admin"
-          type="success"
-          size="small"
-          @click="openInviteDialog"
+      <div class="chat-header-tools">
+        <div class="chat-actions" :class="{ 'mobile-open': mobile_actions_open }">
+          <el-button
+            type="primary"
+            size="small"
+            :icon="User"
+            circle
+            title="成员列表"
+            @click="mobile_actions_open = false; openMembersDialog()"
+          />
+          <el-button
+            v-if="is_room_admin"
+            type="success"
+            size="small"
+            @click="mobile_actions_open = false; openInviteDialog()"
+          >
+            邀请
+          </el-button>
+          <el-button
+            type="primary"
+            size="small"
+            :icon="Download"
+            circle
+            title="导出聊天记录"
+            @click="mobile_actions_open = false; exportMessages()"
+          />
+          <el-button
+            type="danger"
+            size="small"
+            title="退出聊天室"
+            @click="mobile_actions_open = false; leaveRoom()"
+          >
+            退出
+          </el-button>
+          <el-button
+            class="chat-mobile-only"
+            size="small"
+            @click="mobile_actions_open = false; go_channels()"
+          >
+            频道列表
+          </el-button>
+        </div>
+        <button
+          class="chat-more-btn"
+          type="button"
+          :aria-expanded="mobile_actions_open"
+          @click="mobile_actions_open = !mobile_actions_open"
         >
-          邀请
-        </el-button>
-        <el-button
-          type="primary"
-          size="small"
-          :icon="Download"
-          circle
-          @click="exportMessages"
-          title="导出聊天记录"
-        />
-        <el-button
-          type="danger"
-          size="small"
-          @click="leaveRoom"
-          title="退出聊天室"
-        >
-          退出
-        </el-button>
+          更多
+        </button>
       </div>
     </div>
 
@@ -49,8 +69,16 @@
           <span class="msg-time">{{ formatTime(msg.created_at) }}</span>
         </div>
         <div v-if="msg.msg_type === 'file'" class="msg-content file-msg">
+          <img
+            v-if="isImageAttachment(msg)"
+            class="image-preview"
+            :src="msg.attachments[0].url"
+            :alt="msg.attachments[0].original_name || '图片'"
+            loading="lazy"
+            @error="markImageBroken(msg)"
+          />
           <span
-            v-if="msg.attachments && msg.attachments.length"
+            v-else-if="msg.attachments && msg.attachments.length"
             class="file-link"
             @click.prevent="downloadFile(msg)"
           >
@@ -77,9 +105,16 @@
         placeholder="输入消息..."
         resize="none"
         @keydown.enter.ctrl="sendMessage"
+        @focus="scrollToBottom"
+        @click="scrollToBottom"
       />
-      <el-button type="primary" :disabled="!inputText.trim()" @click="sendMessage" style="margin-left: 12px">
-        发送
+      <el-button
+        type="primary"
+        :disabled="!inputText.trim() || !networkState.online"
+        @click="sendMessage"
+        style="margin-left: 12px"
+      >
+        {{ networkState.online ? '发送' : '离线' }}
       </el-button>
     </div>
 
@@ -158,20 +193,41 @@ import { useUnreadStore } from "@/stores/unread"
 import { messageApi } from "@/api/message"
 import request from "@/api/request"
 import { realtimeConfig } from "@/utils/realtimeConfig"
+import { useNetworkStatus } from "@/composables/useNetworkStatus"
+import { useRealtimeLifecycle } from "@/composables/useRealtimeLifecycle"
+import { merge_messages_by_id } from "@/utils/messageMerge"
+import { describe_connection } from "@/utils/realtimeStatus"
+import { setChatDraft, clearChatDraft } from "@/utils/chatDraft"
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const unreadStore = useUnreadStore()
+const networkState = useNetworkStatus()
 
 const room_id = ref(Number(route.params.id))
 const channel_name = ref("")
 const messages = ref([])
 const inputText = ref("")
+const draft_source = ref(`room:${route.params.id}`)
+watch(inputText, (value) => {
+  setChatDraft(value, draft_source.value)
+})
+onUnmounted(() => {
+  clearChatDraft(draft_source.value)
+})
 const messagesRef = ref(null)
 const ws_connected = ref(false)
+const connection_phase = ref("connecting")
+const connection_status = computed(() =>
+  describe_connection(networkState.online, connection_phase.value)
+)
+const room_ready = ref(false)
 const online_count = ref(null)
 const PAGE_SIZE = 50
+// 历史分页游标：从“最新”往前的条数。补拉新消息时同步增加，
+// 避免 skip 仍按 messages.length 计算而跳过旧消息。
+const history_loaded = ref(0)
 const hasMore = ref(true)
 const loadingMore = ref(false)
 const showMembers = ref(false)
@@ -189,6 +245,23 @@ const showInviteUser = ref(false)
 const invite_user_id = ref(null)
 const invitable_users = ref([])
 const file_input_ref = ref(null)
+const mobile_actions_open = ref(false)
+const chat_header_ref = ref(null)
+// 图片附件加载失败（如断网且未缓存）时退回文件名链接，避免出现破图。
+const broken_image_ids = ref(new Set())
+
+const isImageAttachment = (msg) => {
+  const att = msg.attachments?.[0]
+  if (!att?.url) return false
+  if (!att.mime_type?.startsWith("image/")) return false
+  return !broken_image_ids.value.has(msg.id)
+}
+
+const markImageBroken = (msg) => {
+  const next = new Set(broken_image_ids.value)
+  next.add(msg.id)
+  broken_image_ids.value = next
+}
 
 const openInviteDialog = async () => {
   showInviteUser.value = true
@@ -226,6 +299,9 @@ const handleInviteUser = async () => {
 
 let ws = null
 let heartbeatTimer = null
+let reconnectTimer = null
+let last_pong_at = 0
+let needs_sync = false
 let wsConnId = 0
 let isUnmounted = false
 
@@ -253,6 +329,20 @@ const scrollToBottom = async () => {
   if (el) el.scrollTop = el.scrollHeight
 }
 
+const closeMobileActions = (event) => {
+  if (!mobile_actions_open.value) return
+  const header = chat_header_ref.value
+  if (header && !header.contains(event.target)) {
+    mobile_actions_open.value = false
+  }
+}
+
+const closeMobileActionsOnEscape = (event) => {
+  if (event.key === "Escape") {
+    mobile_actions_open.value = false
+  }
+}
+
 // ---- 加载历史消息（HTTP）----
 
 const mark_is_self = (list) => {
@@ -267,9 +357,10 @@ const loadMoreMessages = async (roomId) => {
   if (loadingMore.value || !hasMore.value) return
   loadingMore.value = true
   try {
-    const skip = messages.value.length
+    const skip = history_loaded.value
     const res = await messageApi.list(roomId, { skip, limit: PAGE_SIZE })
     const list = res || []
+    history_loaded.value += list.length
     if (list.length < PAGE_SIZE) {
       hasMore.value = false
     }
@@ -285,6 +376,24 @@ const loadMoreMessages = async (roomId) => {
     // ignore
   } finally {
     loadingMore.value = false
+  }
+}
+
+// 重连/回前台后补拉最新一页，按 id 去重，避免漏掉 WebSocket 断线期间的消息。
+const syncRecentMessages = async () => {
+  const current = room_id.value
+  if (!current || !networkState.online || isUnmounted) return
+  try {
+    const res = await messageApi.list(current, { skip: 0, limit: PAGE_SIZE })
+    if (current !== room_id.value) return
+    const merged = merge_messages_by_id(messages.value, mark_is_self(res || []))
+    if (merged.added) {
+      history_loaded.value += merged.added
+      messages.value = merged.messages
+      await scrollToBottom()
+    }
+  } catch {
+    // 网络再次抖动时保持现有消息，下一次恢复会重试。
   }
 }
 
@@ -397,17 +506,32 @@ const getWebSocketUrl = (roomId) => {
 
 const connectWebSocket = (roomId) => {
   disconnectWebSocket()
-
-  const url = getWebSocketUrl(roomId)
-  ws = new WebSocket(url)
-  wsConnId = Date.now()
-
-  ws.onopen = () => {
-    ws_connected.value = true
-    startHeartbeat()
+  if (!networkState.online || isUnmounted) {
+    connection_phase.value = networkState.online ? "disconnected" : "offline"
+    return
   }
 
-  ws.onmessage = (event) => {
+  connection_phase.value = "connecting"
+  const url = getWebSocketUrl(roomId)
+  const socket = new WebSocket(url)
+  ws = socket
+  wsConnId = Date.now()
+
+  socket.onopen = () => {
+    if (ws !== socket) return
+    ws_connected.value = true
+    connection_phase.value = "connected"
+    last_pong_at = Date.now()
+    startHeartbeat()
+    // 首次连接不补拉，避免与 initRoom 的历史加载重复请求。
+    if (needs_sync) {
+      needs_sync = false
+      syncRecentMessages()
+    }
+  }
+
+  socket.onmessage = (event) => {
+    if (ws !== socket) return
     try {
       const data = JSON.parse(event.data)
       handleWsMessage(data)
@@ -416,22 +540,40 @@ const connectWebSocket = (roomId) => {
     }
   }
 
-  ws.onclose = () => {
+  socket.onclose = () => {
+    if (ws !== socket) return
     ws_connected.value = false
+    connection_phase.value = "disconnected"
+    ws = null
     stopHeartbeat()
     // 组件卸载后不再重连
     const current = room_id.value
-    if (current && !isUnmounted) {
-      setTimeout(() => connectWebSocket(current), realtimeConfig.reconnectIntervalMs)
+    if (current && !isUnmounted && networkState.online) {
+      clearReconnectTimer()
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null
+        needs_sync = true
+        connectWebSocket(current)
+      }, realtimeConfig.reconnectIntervalMs)
     }
   }
 
-  ws.onerror = () => {
+  socket.onerror = () => {
+    if (ws !== socket) return
     ws_connected.value = false
+    connection_phase.value = "disconnected"
+  }
+}
+
+const clearReconnectTimer = () => {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer)
+    reconnectTimer = null
   }
 }
 
 const disconnectWebSocket = () => {
+  clearReconnectTimer()
   stopHeartbeat()
   if (ws) {
     ws.onclose = null
@@ -459,15 +601,23 @@ const handleWsMessage = (data) => {
         const exists = messages.value.some((m) => m.id === msg.id)
         if (!exists) {
           messages.value.push(msg)
+          // 新消息会插入分页窗口最前面，游标同步 +1，避免下次翻页重复。
+          history_loaded.value += 1
           scrollToBottom()
         }
       }
       break
     }
 
-    case "message_deleted":
+    case "message_deleted": {
+      const before = messages.value.length
       messages.value = messages.value.filter((m) => m.id !== data.message_id)
+      // 分页游标按“从最新往前数”计数，消息被删后整体前移一位。
+      if (messages.value.length !== before && history_loaded.value > 0) {
+        history_loaded.value -= 1
+      }
       break
+    }
 
     case "message_edited": {
       const target = messages.value.find((m) => m.id === data.message_id)
@@ -480,7 +630,7 @@ const handleWsMessage = (data) => {
       break
 
     case "pong":
-      // heartbeat response
+      last_pong_at = Date.now()
       break
 
     case "error":
@@ -497,9 +647,14 @@ const handleWsMessage = (data) => {
 const startHeartbeat = () => {
   stopHeartbeat()
   heartbeatTimer = setInterval(() => {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "ping", conn_id: wsConnId }))
+    if (!ws || ws.readyState !== WebSocket.OPEN) return
+    // 休眠恢复后旧连接可能一直是 OPEN 但实际已死，等待 pong 超时即重建。
+    if (Date.now() - last_pong_at > realtimeConfig.heartbeatIntervalMs * 2) {
+      needs_sync = true
+      connectWebSocket(room_id.value)
+      return
     }
+    ws.send(JSON.stringify({ type: "ping", conn_id: wsConnId }))
   }, realtimeConfig.heartbeatIntervalMs)
 }
 
@@ -515,6 +670,10 @@ const stopHeartbeat = () => {
 const sendMessage = async () => {
   const text = inputText.value.trim()
   if (!text) return
+  if (!networkState.online) {
+    ElMessage.warning("网络已断开，消息未发送")
+    return
+  }
 
   if (ws && ws.readyState === WebSocket.OPEN) {
     ws.send(
@@ -542,11 +701,27 @@ const goBack = () => {
   router.push("/")
 }
 
+const go_channels = () => {
+  mobile_actions_open.value = false
+  router.push("/channels")
+}
+
 const initRoom = async (roomId) => {
   unreadStore.clear("room_" + roomId)
   channel_name.value = `频道 #${roomId}`
   hasMore.value = true
+  history_loaded.value = 0
+  needs_sync = false
   messages.value = []
+  if (!networkState.online) {
+    // 离线仅展示应用壳，不请求鉴权接口，也不伪装成已加入房间。
+    room_ready.value = false
+    connection_phase.value = "offline"
+    room_detail.value = null
+    members.value = []
+    return
+  }
+  connection_phase.value = "connecting"
   // 先加入聊天室（已是成员则幂等成功）
   try {
     await channelApi.join(roomId)
@@ -566,25 +741,83 @@ const initRoom = async (roomId) => {
   await loadMoreMessages(roomId)
   connectWebSocket(roomId)
   fetchMembers()
+  room_ready.value = true
 }
 
 onMounted(() => {
   initRoom(room_id.value)
+  document.addEventListener("pointerdown", closeMobileActions)
+  document.addEventListener("keydown", closeMobileActionsOnEscape)
+})
+
+// 回到前台时主动探测连接，不能等下一个心跳周期（iOS 后台会冻结 JS）。
+useRealtimeLifecycle({
+  on_resume: ({ stale }) => {
+    if (isUnmounted || !networkState.online) return
+    if (!room_ready.value) {
+      initRoom(room_id.value)
+      return
+    }
+    // 长时间后台后旧连接可能仍是 OPEN 但实际已死，直接重建。
+    if (stale) {
+      needs_sync = true
+      connectWebSocket(room_id.value)
+      return
+    }
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      needs_sync = true
+      connectWebSocket(room_id.value)
+    } else {
+      // 连接看似正常也要补拉，后台期间 WebSocket 可能已经丢过推送。
+      ws.send(JSON.stringify({ type: "ping", conn_id: wsConnId }))
+      needs_sync = false
+      syncRecentMessages()
+    }
+  },
+  on_online: () => {
+    if (isUnmounted) return
+    last_pong_at = Date.now()
+    needs_sync = true
+    if (!room_ready.value) {
+      initRoom(room_id.value)
+    } else {
+      connectWebSocket(room_id.value)
+    }
+  },
+  on_offline: () => {
+    needs_sync = true
+    connection_phase.value = "offline"
+    // 离线时主动断开，避免 TCP 半开连接让界面误以为在线。
+    if (ws) {
+      ws.onclose = null
+      ws.close()
+      ws = null
+    }
+    stopHeartbeat()
+    clearReconnectTimer()
+  },
 })
 
 onUnmounted(() => {
   isUnmounted = true
   disconnectWebSocket()
+  document.removeEventListener("pointerdown", closeMobileActions)
+  document.removeEventListener("keydown", closeMobileActionsOnEscape)
 })
 
 watch(
   () => route.params.id,
   (newId) => {
     if (newId) {
+      mobile_actions_open.value = false
       disconnectWebSocket()
       messages.value = []
+      history_loaded.value = 0
       const id = Number(newId)
       room_id.value = id
+      clearChatDraft(draft_source.value)
+      draft_source.value = `room:${id}`
+      inputText.value = ""
       initRoom(id)
     }
   }
@@ -609,6 +842,28 @@ watch(
 .chat-header h3 {
   margin: 0;
   font-size: 16px;
+}
+.connection-status {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: #f4f4f5;
+  color: #909399;
+  font-size: 12px;
+  line-height: 18px;
+}
+.connection-status.online {
+  background: #f0f9eb;
+  color: #529b2e;
+}
+.connection-status.connecting {
+  background: #fdf6ec;
+  color: #b88230;
+}
+.connection-status.disconnected,
+.connection-status.offline {
+  background: #f4f4f5;
+  color: #909399;
 }
 .messages {
   flex: 1;
@@ -663,10 +918,18 @@ watch(
 .file-link:hover {
   text-decoration: underline;
 }
+.image-preview {
+  display: block;
+  max-width: 240px;
+  max-height: 240px;
+  border-radius: 6px;
+  background: #f5f7fa;
+}
 .chat-input {
   display: flex;
   align-items: center;
   padding: 12px 16px;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid #e4e7ed;
   background: #fff;
 }
@@ -714,5 +977,88 @@ watch(
 }
 .chat-actions .el-button + .el-button {
   margin-left: 0;
+}
+.chat-header-tools {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+}
+.chat-more-btn,
+.chat-mobile-only {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .chat-header {
+    position: relative;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .chat-header h3 {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .connection-status {
+    flex: none;
+  }
+  .chat-header > .el-tag {
+    display: none;
+  }
+  .chat-header-tools {
+    position: relative;
+    flex: none;
+  }
+  .chat-actions {
+    display: none;
+  }
+  .chat-more-btn {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0 10px;
+    border: 1px solid #dcdfe6;
+    border-radius: 6px;
+    background: #fff;
+    color: #606266;
+    font-size: 13px;
+  }
+  .chat-actions.mobile-open {
+    display: flex;
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 30;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    min-width: 132px;
+    padding: 8px;
+    border: 1px solid #e4e7ed;
+    border-radius: 10px;
+    background: #fff;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  }
+  .chat-actions.mobile-open > .el-button {
+    display: inline-flex;
+    justify-content: center;
+    width: 100%;
+    margin-left: 0;
+  }
+  .messages {
+    padding: 12px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  .image-preview {
+    max-width: min(240px, 62vw);
+    max-height: 240px;
+  }
+  .chat-input {
+    gap: 6px;
+    padding: 8px 10px;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  }
 }
 </style>

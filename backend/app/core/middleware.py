@@ -172,3 +172,27 @@ class GlobalExceptionMiddleware(BaseHTTPMiddleware):
                 status_code=500,
                 content={"detail": "服务器内部错误，请稍后重试"},
             )
+
+
+class FrontendCacheMiddleware(BaseHTTPMiddleware):
+    """
+    前端入口文件的缓存策略。
+
+    - `sw.js` / `manifest.webmanifest` / `index.html` 必须每次回源校验，
+      否则发布新版本后 PWA 会长期停留在旧版本；
+    - 带 hash 的 `/assets/*` 保持 StaticFiles 默认行为，可长期缓存。
+    """
+
+    NO_CACHE_PATHS = {"/", "/index.html", "/sw.js", "/manifest.webmanifest"}
+
+    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        response = await call_next(request)
+        path = request.url.path
+        if path in self.NO_CACHE_PATHS:
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+            response.headers["Pragma"] = "no-cache"
+            response.headers["Expires"] = "0"
+        elif path.startswith("/assets/") and response.status_code == 200:
+            # Vite 产物文件名带内容 hash，发布后 URL 必变，可安全长期缓存。
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
